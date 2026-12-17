@@ -265,5 +265,5 @@ jobs:
 
       - name: Validate Docker Compose configuration
         env:
-          DOCKPILOT_ENV_FILE: .env.example
-        run: docker compose -f docker/docker-compose.yml --env-file .env.example config -q
+          DOCKPILOT_ENV_FILE: ${{ github.workspace }}/.env.example
+        run: docker compose --env-file "${GITHUB_WORKSPACE}/.env.example" -f docker/docker-compose.yml config -q

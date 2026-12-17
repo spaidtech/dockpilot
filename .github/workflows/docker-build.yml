@@ -192,23 +192,41 @@ jobs:
       - name: Runtime container startup, setup, auth, WebSocket, restart, and shutdown tests
         run: |
           set -euo pipefail
-          DATA_TMP="$(mktemp -d)"
+          DATA_TMP="$(mktemp -d /tmp/dockpilot-ci-data.XXXXXXXXXX)"
           chmod 700 "$DATA_TMP"
           NET_NAME="dockpilot-ci-net-$$"
           VOL_NAME="dockpilot-ci-pgdata-$$"
 
           cleanup() {
-            rc=$?
+            local rc=$?
+            trap - EXIT INT TERM
+            set +e
             if [ "$rc" -ne 0 ]; then
               echo "=== Runtime test failed (exit $rc); dumping container logs ==="
               docker logs --tail=80 dockpilot-ci-db 2>&1 || true
               docker logs --tail=80 dockpilot-ci-api 2>&1 || true
               docker logs --tail=80 dockpilot-ci-web 2>&1 || true
             fi
+            docker stop -t 5 dockpilot-ci-web dockpilot-ci-api dockpilot-ci-db >/dev/null 2>&1 || true
             docker rm -f dockpilot-ci-web dockpilot-ci-api dockpilot-ci-db >/dev/null 2>&1 || true
             docker network rm "$NET_NAME" >/dev/null 2>&1 || true
             docker volume rm "$VOL_NAME" >/dev/null 2>&1 || true
-            rm -rf "$DATA_TMP"
+            if [ -n "${DATA_TMP:-}" ] && [ -d "$DATA_TMP" ]; then
+              local resolved_tmp
+              resolved_tmp="$(readlink -f "$DATA_TMP" 2>/dev/null || true)"
+              if [[ "$resolved_tmp" =~ ^/tmp/dockpilot-ci-data\.[A-Za-z0-9]+$ ]] && [ "$resolved_tmp" != "/" ] && [ "$resolved_tmp" != "/tmp" ]; then
+                if ! rm -rf -- "$resolved_tmp" 2>/dev/null; then
+                  sudo -n rm -rf -- "$resolved_tmp" 2>/dev/null || {
+                    docker run --rm -v "${resolved_tmp}:/cleanup-target" --entrypoint /bin/sh dockpilot-api:ci-test \
+                      -c 'rm -rf /cleanup-target/* /cleanup-target/.[!.]* /cleanup-target/..?* 2>/dev/null || true'
+                    rmdir "$resolved_tmp" 2>/dev/null || true
+                  }
+                fi
+              else
+                echo "Refusing to remove unvalidated temporary path: '${resolved_tmp}'" >&2
+              fi
+            fi
+            exit "$rc"
           }
           trap cleanup EXIT INT TERM
 

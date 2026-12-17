@@ -1,0 +1,13 @@
+# Development / Source-Build Compose Override
+# Usage: docker compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d --build
+
+services:
+  dockpilot-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+
+  dockpilot-web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web

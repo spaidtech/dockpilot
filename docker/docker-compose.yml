@@ -33,9 +33,7 @@ services:
       - dockpilot-proxy
 
   dockpilot-api:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.server
+    image: ghcr.io/spaidtech/dockpilot-api:${DOCKPILOT_VERSION:-main}
     container_name: dockpilot-api
     restart: unless-stopped
     depends_on:
@@ -67,9 +65,7 @@ services:
       - "traefik.http.routers.dockpilot-api.priority=100"
 
   dockpilot-web:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.web
+    image: ghcr.io/spaidtech/dockpilot-web:${DOCKPILOT_VERSION:-main}
     container_name: dockpilot-web
     restart: unless-stopped
     depends_on:
@@ -77,12 +73,16 @@ services:
         condition: service_healthy
     environment:
       INTERNAL_API_URL: http://dockpilot-api:4000
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
     ports:
       - "127.0.0.1:3000:3000"
     networks:
       - dockpilot-control
       - dockpilot-proxy
+    healthcheck:
+      test: [ "CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"" ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
     labels:
       - "traefik.enable=${DOCKPILOT_PANEL_TRAEFIK_ENABLE:-false}"
       - "traefik.docker.network=dockpilot-proxy"

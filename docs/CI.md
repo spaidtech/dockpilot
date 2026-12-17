@@ -39,7 +39,7 @@ CI uses strictly ephemeral, non-production test values—no GitHub Actions repos
 - **`db-migrations` job**:
   - `DATABASE_URL=postgresql://dockpilot_ci:dockpilot_ci_password@127.0.0.1:5432/dockpilot_ci` (temporary job-scoped service container)
 - **`infra-lint` job**:
-  - `DOCKPILOT_ENV_FILE=.env.example` (allows Compose `env_file` validation without `/etc/dockpilot/.env`)
+  - `DOCKPILOT_ENV_FILE=${{ github.workspace }}/.env.example` (absolute path required so `docker/docker-compose.yml`'s `env_file` directive resolves root `.env.example` instead of `docker/.env.example`)
 
 ---
 

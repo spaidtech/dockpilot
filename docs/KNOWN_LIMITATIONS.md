@@ -22,3 +22,10 @@ This document records the intentional boundaries and current technical limitatio
 - **DNS Management**: Users configure DNS `A` records manually at their registrar; automated DNS provider API integrations (Cloudflare/Route53) are Post-MVP.
 - **CORS Assistance**: DockPilot injects normalized `CORS_*` environment variables and guides framework setup (`generateCorsGuidance`), plus live origin header testing; it does **not** rewrite application source files in repositories.
 - **Optional Go Monitoring Agent (`agent/monitor`)**: Compiled Go agent integration is optional; when unavailable in `dockpilot-api` container, Node host metrics (`os.loadavg`, `/proc/meminfo`, `df`) + Dockerode container stats provide monitoring telemetry.
+
+## 4. Docker Packaging & Runtime Constraints
+
+- **`dockpilot-api` Container Privileges**: Runs as `root` inside its container to ensure access to host `/var/run/docker.sock` and `chmod 700` `/var/lib/dockpilot` directories without host-specific GID remapping.
+- **`NEXT_PUBLIC_API_URL` Build-Time Inlining**: Next.js compiles `NEXT_PUBLIC_*` client variables at image build time; prebuilt GHCR `dockpilot-web` images leave `NEXT_PUBLIC_API_URL` unset so runtime API traffic proxies via `INTERNAL_API_URL` (`/api/[...path]`) and WebSocket URLs resolve dynamically from `window.location`.
+- **Windows Host Standalone Builds**: Next.js `output: 'standalone'` in a pnpm monorepo hits Windows symlink `EPERM` without Developer Mode/admin elevation, so [apps/web/next.config.ts](../apps/web/next.config.ts) activates `output: 'standalone'` only when `NEXT_OUTPUT_STANDALONE=1` (enabled inside `docker/Dockerfile.web`).
+- **Prebuilt GHCR Image Publication**: GHCR publishing workflows and published `ghcr.io/spaidtech/dockpilot-*` manifests are not yet enabled; VPS `docker compose pull` requires either publishing the images first or using `docker/docker-compose.dev.yml` for local source builds.

@@ -50,27 +50,37 @@ jobs:
           python3 - <<'PY'
           import yaml, pathlib
 
-          cfg = yaml.safe_load(pathlib.Path("/tmp/resolved-compose.yml").read_text(encoding="utf-8"))
-          services = cfg["services"]
+          cfg = yaml.safe_load(pathlib.Path("/tmp/resolved-compose.yml").read_text(encoding="utf-8")) or {}
+          services = cfg.get("services") or {}
+          print("Resolved services:", list(services.keys()))
 
-          assert services["dockpilot-api"]["image"] == "ghcr.io/spaidtech/dockpilot-api:ci-test", services["dockpilot-api"]
-          assert services["dockpilot-web"]["image"] == "ghcr.io/spaidtech/dockpilot-web:ci-test", services["dockpilot-web"]
-          assert services["dockpilot-db"]["image"] == "postgres:16-alpine"
-          assert services["traefik"]["image"] == "traefik:v3.3"
+          expected_images = {
+            "dockpilot-api": "ghcr.io/spaidtech/dockpilot-api:ci-test",
+            "dockpilot-web": "ghcr.io/spaidtech/dockpilot-web:ci-test",
+            "dockpilot-db": "postgres:16-alpine",
+            "traefik": "traefik:v3.3",
+          }
+          for svc_name, expected_image in expected_images.items():
+            assert svc_name in services, f"Missing required service '{svc_name}'; found={list(services.keys())}"
+            actual_image = services[svc_name].get("image")
+            assert actual_image == expected_image, (
+              f"Service '{svc_name}' image mismatch: expected '{expected_image}', got '{actual_image}' "
+              f"(service keys={list(services[svc_name].keys())})"
+            )
 
           # PostgreSQL must not expose public ports; API and Web must bind loopback only
           assert not services["dockpilot-db"].get("ports"), "dockpilot-db must remain internal-only"
 
           for svc_name, expected_port in [("dockpilot-api", "4000"), ("dockpilot-web", "3000")]:
-            ports = services[svc_name].get("ports", [])
+            ports = services[svc_name].get("ports") or []
             assert len(ports) == 1, f"{svc_name} expected 1 loopback port binding, got {ports}"
             assert ports[0].get("host_ip") == "127.0.0.1", ports[0]
             assert str(ports[0].get("published")) == expected_port, ports[0]
 
           # Traefik public HTTP/HTTPS ports and ACME/dynamic mounts
-          traefik_ports = {str(p.get("published")) for p in services["traefik"].get("ports", [])}
+          traefik_ports = {str(p.get("published")) for p in (services["traefik"].get("ports") or [])}
           assert {"80", "443"}.issubset(traefik_ports), traefik_ports
-          traefik_targets = {v["target"] for v in services["traefik"].get("volumes", [])}
+          traefik_targets = {v.get("target") for v in (services["traefik"].get("volumes") or []) if isinstance(v, dict)}
           assert "/acme" in traefik_targets, traefik_targets
           assert "/etc/traefik/dynamic" in traefik_targets, traefik_targets
 
@@ -79,13 +89,14 @@ jobs:
           assert not any("/var/run/docker.sock" in str(v) for v in web_volumes), web_volumes
 
           # Internal and external networks + required healthchecks
-          assert cfg["networks"]["dockpilot-control"]["internal"] is True
-          assert cfg["networks"]["dockpilot-proxy"]["external"] is True
+          networks = cfg.get("networks") or {}
+          assert "dockpilot-control" in networks and networks["dockpilot-control"].get("internal") is True, networks
+          assert "dockpilot-proxy" in networks and networks["dockpilot-proxy"].get("external") is True, networks
           for svc_name in ("dockpilot-db", "dockpilot-api", "dockpilot-web"):
             assert "healthcheck" in services[svc_name], f"Missing healthcheck on {svc_name}"
 
           # Persistent PostgreSQL volume
-          db_vols = [v["target"] for v in services["dockpilot-db"].get("volumes", [])]
+          db_vols = [v.get("target") for v in (services["dockpilot-db"].get("volumes") or []) if isinstance(v, dict)]
           assert "/var/lib/postgresql/data" in db_vols, db_vols
 
           print("Compose validation passed cleanly.")
@@ -127,7 +138,9 @@ jobs:
           cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=web-amd64' || '' }}
 
       - name: Report built AMD64 image sizes
-        run: docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" dockpilot-api:ci-test dockpilot-web:ci-test
+        run: |
+          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" dockpilot-api:ci-test
+          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" dockpilot-web:ci-test
 
       - name: Security and artifact verification inside built images
         run: |

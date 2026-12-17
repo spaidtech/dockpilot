@@ -58,10 +58,58 @@ case "$cmd" in
     ;;
 
   update)
-    if [ -d "${OPT_DIR}/.git" ]; then
-      git -C "${OPT_DIR}" pull --ff-only
+    if [ ! -f "$COMPOSE_FILE" ]; then
+      echo "Compose file not found at ${COMPOSE_FILE}" >&2
+      exit 1
     fi
-    compose_cmd up -d --build
+
+    CURRENT_VERSION="main"
+    if [ -f "$ENV_FILE" ]; then
+      VAL_VER="$(grep '^DOCKPILOT_VERSION=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
+      [ -n "$VAL_VER" ] && CURRENT_VERSION="$VAL_VER"
+    fi
+
+    TARGET_VERSION="${1:-$CURRENT_VERSION}"
+    echo "Current DockPilot image tag: ${CURRENT_VERSION}"
+    echo "Target DockPilot image tag:  ${TARGET_VERSION}"
+
+    if ! DOCKPILOT_VERSION="$TARGET_VERSION" compose_cmd pull; then
+      echo "Error: Failed to pull container images for tag '${TARGET_VERSION}'. Existing services and data were not modified." >&2
+      exit 1
+    fi
+
+    if ! DOCKPILOT_VERSION="$TARGET_VERSION" compose_cmd up -d --remove-orphans; then
+      echo "Error: Failed to recreate services cleanly. Inspect logs with 'dockpilot logs'." >&2
+      exit 1
+    fi
+
+    if [ -f "$ENV_FILE" ] && [ "$TARGET_VERSION" != "$CURRENT_VERSION" ]; then
+      TMP_ENV="${ENV_FILE}.tmp.$$"
+      grep -v '^DOCKPILOT_VERSION=' "$ENV_FILE" > "$TMP_ENV" || true
+      printf 'DOCKPILOT_VERSION=%s\n' "$TARGET_VERSION" >> "$TMP_ENV"
+      chmod 600 "$TMP_ENV"
+      mv -f "$TMP_ENV" "$ENV_FILE"
+    fi
+
+    echo "Waiting for updated DockPilot API and Web health checks..."
+    HEALTHY=0
+    ATTEMPT=0
+    while [ "$ATTEMPT" -lt 60 ]; do
+      ATTEMPT=$((ATTEMPT + 1))
+      if curl -fsS http://127.0.0.1:4000/api/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then
+        HEALTHY=1
+        break
+      fi
+      sleep 2
+    done
+
+    if [ "$HEALTHY" -ne 1 ]; then
+      echo "Error: Updated services failed health checks within 120s. Recent logs:" >&2
+      compose_cmd logs --tail=50 dockpilot-api dockpilot-web >&2 || true
+      exit 1
+    fi
+
+    echo "DockPilot updated cleanly to '${TARGET_VERSION}' (persistent volumes preserved)."
     ;;
 
   uninstall)
@@ -96,7 +144,7 @@ case "$cmd" in
     ;;
 
   *)
-    echo "Usage: dockpilot <launch|status|logs|restart|update|uninstall>"
+    echo "Usage: dockpilot <launch|status|logs|restart|update [version]|uninstall>"
     exit 1
     ;;
 esac

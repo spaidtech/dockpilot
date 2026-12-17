@@ -33,16 +33,30 @@ chmod +x scripts/linux-preflight.sh scripts/linux-test.sh
 
 ## 4. Installation
 
-### Option A: One-command installer (published release)
+### Option A: One-command installer (prebuilt GHCR images, no source clone required)
+
+Once `ghcr.io/spaidtech/dockpilot-api` and `ghcr.io/spaidtech/dockpilot-web` are published for your target tag:
 
 ```bash
-curl -fsSL https://dockpilot.dev/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/spaidtech/dockpilot/main/install/install.sh | sudo bash
 ```
 
-### Option B: Install from source bundle on VPS
+To pin a specific release tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/spaidtech/dockpilot/v0.1.0/install/install.sh | sudo bash -s -- --version v0.1.0
+```
+
+### Option B: Install from source repository (pull prebuilt images or build locally with override)
 
 ```bash
 sudo bash install/install.sh
+```
+
+To build images locally from source instead of pulling from GHCR (development / custom builds):
+
+```bash
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d --build
 ```
 
 What `install/install.sh` performs:
@@ -51,21 +65,23 @@ What `install/install.sh` performs:
 3. Installs Docker Engine + Docker Compose v2 plugin if missing (`https://get.docker.com`), and enables `docker.service`.
 4. Creates persistent host directories in `/var/lib/dockpilot/{workspaces,backups,traefik/dynamic,traefik/acme,postgres}` and config directory `/etc/dockpilot` (`chmod 700`).
 5. Creates external Docker bridge network `dockpilot-proxy`.
-6. Generates random `BETTER_AUTH_SECRET`, `DOCKPILOT_MASTER_KEY`, and `POSTGRES_PASSWORD` in `/etc/dockpilot/.env` (`chmod 600`) **only if missing** (preserved on re-runs unless `--force` is passed).
+6. Generates random `BETTER_AUTH_SECRET`, `DOCKPILOT_MASTER_KEY`, and `POSTGRES_PASSWORD` in `/etc/dockpilot/.env` (`chmod 600`) **only if missing** (preserved on re-runs unless `--force` is passed), including `DOCKPILOT_VERSION`.
 7. Writes `/etc/dockpilot/traefik.yml` and `/var/lib/dockpilot/traefik/acme/acme.json` (`chmod 600`) if absent.
-8. Installs CLI symlink `/usr/local/bin/dockpilot -> /opt/dockpilot/packages/cli/bin/dockpilot.sh`.
-9. Registers and enables `/etc/systemd/system/dockpilot.service`, builds `dockpilot-api` and `dockpilot-web`, starts the stack, and polls `http://127.0.0.1:4000/api/health` and `http://127.0.0.1:3000/`.
+8. Copies runtime files from local checkout (when run from a repo) or downloads `docker/docker-compose.yml` and `packages/cli/bin/dockpilot.sh` from `https://raw.githubusercontent.com/spaidtech/dockpilot/<DOCKPILOT_VERSION>/...` into `/opt/dockpilot`, and creates `/usr/local/bin/dockpilot`.
+9. Registers and enables `/etc/systemd/system/dockpilot.service`, pulls prebuilt GHCR images via `docker compose pull`, starts the stack, and polls `http://127.0.0.1:4000/api/health` and `http://127.0.0.1:3000/`.
 10. On `dockpilot-api` startup (`apps/api/src/index.ts`), `runSqlMigrations` automatically applies pending Drizzle SQL migrations (`0000`..`0002`) transactionally.
 
 ## 5. Server Management Commands
 
 ```bash
-dockpilot status     # Show Compose service statuses
-dockpilot logs       # Tail logs from dockpilot-db, traefik, dockpilot-api, dockpilot-web
-dockpilot restart    # Restart control-plane containers
-dockpilot launch     # Print SSH tunnel instructions for headless servers
-dockpilot update     # Pull updates (if git clone) and rebuild/restart control-plane containers
+dockpilot status          # Show Compose service statuses
+dockpilot logs            # Tail logs from dockpilot-db, traefik, dockpilot-api, dockpilot-web
+dockpilot restart         # Restart control-plane containers
+dockpilot launch          # Print SSH tunnel instructions for headless servers
+dockpilot update [tag]    # Pull prebuilt GHCR images for current or target tag, recreate containers, and verify health
 ```
+
+`dockpilot update` never builds TypeScript/Next.js images on the VPS, preserves `/var/lib/dockpilot` volumes, and only persists a new `DOCKPILOT_VERSION` to `/etc/dockpilot/.env` after `pull` and `up -d` succeed.
 
 ### Systemd service operations
 

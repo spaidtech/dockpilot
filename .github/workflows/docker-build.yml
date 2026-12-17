@@ -1,0 +1,455 @@
+name: Docker Build & Runtime Validation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "docker/**"
+      - "apps/api/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/docker-build.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "docker/**"
+      - "apps/api/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/docker-build.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compose-validation:
+    name: Production Compose Validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate resolved Compose configuration
+        env:
+          DOCKPILOT_ENV_FILE: ${{ github.workspace }}/.env.example
+          DOCKPILOT_VERSION: ci-test
+        run: |
+          docker compose --env-file "${GITHUB_WORKSPACE}/.env.example" -f docker/docker-compose.yml config > /tmp/resolved-compose.yml
+          python3 - <<'PY'
+          import yaml, pathlib
+
+          cfg = yaml.safe_load(pathlib.Path("/tmp/resolved-compose.yml").read_text(encoding="utf-8"))
+          services = cfg["services"]
+
+          assert services["dockpilot-api"]["image"] == "ghcr.io/spaidtech/dockpilot-api:ci-test", services["dockpilot-api"]
+          assert services["dockpilot-web"]["image"] == "ghcr.io/spaidtech/dockpilot-web:ci-test", services["dockpilot-web"]
+          assert services["dockpilot-db"]["image"] == "postgres:16-alpine"
+          assert services["traefik"]["image"] == "traefik:v3.3"
+
+          # PostgreSQL must not expose public ports; API and Web must bind loopback only
+          assert not services["dockpilot-db"].get("ports"), "dockpilot-db must remain internal-only"
+
+          for svc_name, expected_port in [("dockpilot-api", "4000"), ("dockpilot-web", "3000")]:
+            ports = services[svc_name].get("ports", [])
+            assert len(ports) == 1, f"{svc_name} expected 1 loopback port binding, got {ports}"
+            assert ports[0].get("host_ip") == "127.0.0.1", ports[0]
+            assert str(ports[0].get("published")) == expected_port, ports[0]
+
+          # Traefik public HTTP/HTTPS ports and ACME/dynamic mounts
+          traefik_ports = {str(p.get("published")) for p in services["traefik"].get("ports", [])}
+          assert {"80", "443"}.issubset(traefik_ports), traefik_ports
+          traefik_targets = {v["target"] for v in services["traefik"].get("volumes", [])}
+          assert "/acme" in traefik_targets, traefik_targets
+          assert "/etc/traefik/dynamic" in traefik_targets, traefik_targets
+
+          # Web must not mount Docker socket or host filesystem volumes
+          web_volumes = services["dockpilot-web"].get("volumes") or []
+          assert not any("/var/run/docker.sock" in str(v) for v in web_volumes), web_volumes
+
+          # Internal and external networks + required healthchecks
+          assert cfg["networks"]["dockpilot-control"]["internal"] is True
+          assert cfg["networks"]["dockpilot-proxy"]["external"] is True
+          for svc_name in ("dockpilot-db", "dockpilot-api", "dockpilot-web"):
+            assert "healthcheck" in services[svc_name], f"Missing healthcheck on {svc_name}"
+
+          # Persistent PostgreSQL volume
+          db_vols = [v["target"] for v in services["dockpilot-db"].get("volumes", [])]
+          assert "/var/lib/postgresql/data" in db_vols, db_vols
+
+          print("Compose validation passed cleanly.")
+          PY
+
+  amd64-build-and-runtime:
+    name: AMD64 Build, Inspect & Runtime Integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build DockPilot API image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.server
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: dockpilot-api:ci-test
+          cache-from: type=gha,scope=api-amd64
+          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=api-amd64' || '' }}
+
+      - name: Build DockPilot Web image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.web
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: dockpilot-web:ci-test
+          cache-from: type=gha,scope=web-amd64
+          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=web-amd64' || '' }}
+
+      - name: Report built AMD64 image sizes
+        run: docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" dockpilot-api:ci-test dockpilot-web:ci-test
+
+      - name: Security and artifact verification inside built images
+        run: |
+          set -euo pipefail
+
+          echo "=== API Image Checks ==="
+          docker run --rm --entrypoint /bin/sh dockpilot-api:ci-test -c '
+            test -f /app/apps/api/dist/index.js
+            test -f /app/packages/db/drizzle/0000_initial.sql
+            test -f /app/packages/db/drizzle/0001_project_services.sql
+            test -f /app/packages/db/drizzle/0002_backfill_split_services.sql
+            command -v git >/dev/null
+            command -v ssh >/dev/null
+            command -v tini >/dev/null
+            ! find /app \( -path "*/.bin/*" -a \( -name "tsc" -o -name "tsx" -o -name "drizzle-kit" \) \) | grep -q .
+            ! find /app/node_modules/.pnpm -maxdepth 1 \( -name "typescript@*" -o -name "tsx@*" -o -name "drizzle-kit@*" \) | grep -q .
+            ! find /app -path /app/node_modules -prune -o -path "*/node_modules" -prune -o \( \( -name ".env" -o -name ".env.*" -o -name "*.pem" -o -name "*.key" -o -name "id_rsa*" -o -name "id_ed25519*" -o -name "*.p12" -o -name "*.pfx" \) -print \) | grep -q .
+          '
+
+          echo "=== Web Image Checks ==="
+          docker run --rm --entrypoint /bin/sh dockpilot-web:ci-test -c '
+            test "$(id -u)" = "1001"
+            test -f /app/apps/web/server.js
+            test -d /app/apps/web/.next/static
+            command -v tini >/dev/null
+            ! find /app \( -path "*/.bin/*" -a \( -name "tsc" -o -name "tsx" -o -name "drizzle-kit" \) \) | grep -q .
+            ! find /app/node_modules/.pnpm -maxdepth 1 \( -name "typescript@*" -o -name "tsx@*" -o -name "drizzle-kit@*" \) | grep -q .
+            ! find /app -path /app/node_modules -prune -o -path "*/node_modules" -prune -o \( \( -name ".env" -o -name ".env.*" -o -name "*.pem" -o -name "*.key" -o -name "id_rsa*" -o -name "id_ed25519*" -o -name "*.p12" -o -name "*.pfx" \) -print \) | grep -q .
+          '
+
+          echo "=== Exposed Ports & Embedded Env Checks ==="
+          python3 - <<'PY'
+          import json, subprocess
+
+          for img, expected_port, forbidden_envs in [
+            ("dockpilot-api:ci-test", "4000/tcp", ("BETTER_AUTH_SECRET", "DOCKPILOT_MASTER_KEY", "DATABASE_URL")),
+            ("dockpilot-web:ci-test", "3000/tcp", ("NEXT_PUBLIC_API_URL", "BETTER_AUTH_SECRET", "DOCKPILOT_MASTER_KEY")),
+          ]:
+            raw = subprocess.check_output(["docker", "inspect", img], text=True)
+            info = json.loads(raw)[0]
+            ports = list((info["Config"].get("ExposedPorts") or {}).keys())
+            assert ports == [expected_port], f"{img} unexpected exposed ports: {ports}"
+            env_list = info["Config"].get("Env") or []
+            for key in forbidden_envs:
+              assert not any(e.startswith(f"{key}=") for e in env_list), f"{img} leaks env {key} in image layer"
+          print("Image security & artifact assertions passed.")
+          PY
+
+      - name: Runtime container startup, setup, auth, WebSocket, restart, and shutdown tests
+        run: |
+          set -euo pipefail
+          DATA_TMP="$(mktemp -d)"
+          chmod 700 "$DATA_TMP"
+          NET_NAME="dockpilot-ci-net-$$"
+          VOL_NAME="dockpilot-ci-pgdata-$$"
+
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== Runtime test failed (exit $rc); dumping container logs ==="
+              docker logs --tail=80 dockpilot-ci-db 2>&1 || true
+              docker logs --tail=80 dockpilot-ci-api 2>&1 || true
+              docker logs --tail=80 dockpilot-ci-web 2>&1 || true
+            fi
+            docker rm -f dockpilot-ci-web dockpilot-ci-api dockpilot-ci-db >/dev/null 2>&1 || true
+            docker network rm "$NET_NAME" >/dev/null 2>&1 || true
+            docker volume rm "$VOL_NAME" >/dev/null 2>&1 || true
+            rm -rf "$DATA_TMP"
+          }
+          trap cleanup EXIT INT TERM
+
+          wait_healthy() {
+            local cname="$1"
+            for _ in $(seq 1 30); do
+              if [ "$(docker inspect --format '{{.State.Health.Status}}' "$cname")" = "healthy" ]; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Container ${cname} failed to reach healthy state." >&2
+            return 1
+          }
+
+          docker network create --driver bridge "$NET_NAME"
+          docker volume create "$VOL_NAME"
+
+          docker run -d \
+            --name dockpilot-ci-db \
+            --network "$NET_NAME" \
+            -v "${VOL_NAME}:/var/lib/postgresql/data" \
+            -e POSTGRES_USER=dockpilot_ci \
+            -e POSTGRES_PASSWORD=dockpilot_ci_password \
+            -e POSTGRES_DB=dockpilot_ci \
+            postgres:16-alpine
+
+          for _ in $(seq 1 30); do
+            if docker exec dockpilot-ci-db pg_isready -h 127.0.0.1 -p 5432 -U dockpilot_ci -d dockpilot_ci >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec dockpilot-ci-db pg_isready -h 127.0.0.1 -p 5432 -U dockpilot_ci -d dockpilot_ci
+
+          docker run -d \
+            --name dockpilot-ci-api \
+            --network "$NET_NAME" \
+            -p 127.0.0.1:4000:4000 \
+            -v "${DATA_TMP}:/var/lib/dockpilot" \
+            -e NODE_ENV=production \
+            -e API_HOST=0.0.0.0 \
+            -e API_PORT=4000 \
+            -e API_PUBLIC_URL=http://localhost:4000 \
+            -e WEB_PUBLIC_URL=http://localhost:3000 \
+            -e DATABASE_URL=postgresql://dockpilot_ci:dockpilot_ci_password@dockpilot-ci-db:5432/dockpilot_ci \
+            -e BETTER_AUTH_SECRET=ci-disposable-auth-secret-minimum-32chars \
+            -e DOCKPILOT_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            -e DOCKPILOT_DATA_DIR=/var/lib/dockpilot \
+            dockpilot-api:ci-test
+
+          wait_healthy dockpilot-ci-api
+          curl -fsS http://127.0.0.1:4000/api/health | grep -q '"status":"ok"'
+
+          # Verify Drizzle migrations were applied by API startup
+          MIG_COUNT="$(docker exec dockpilot-ci-db psql -tAc 'SELECT count(*) FROM "_dockpilot_migrations";' -U dockpilot_ci -d dockpilot_ci | tr -d '[:space:]')"
+          test "${MIG_COUNT}" -ge 3
+
+          docker run -d \
+            --name dockpilot-ci-web \
+            --network "$NET_NAME" \
+            -p 127.0.0.1:3000:3000 \
+            -e INTERNAL_API_URL=http://dockpilot-ci-api:4000 \
+            dockpilot-web:ci-test
+
+          wait_healthy dockpilot-ci-web
+          curl -fsS http://127.0.0.1:3000/ >/dev/null
+
+          # Verify Web -> API proxy, setup initialization, Better Auth sign-in, /api/me, and WS protocol
+          python3 - <<'PY'
+          import http.cookiejar
+          import json
+          import socket
+          import struct
+          import urllib.request
+
+          WEB_BASE = "http://127.0.0.1:3000"
+          ORIGIN = "http://localhost:3000"
+
+          def request_json(opener, method, path, payload=None):
+            data = json.dumps(payload).encode("utf-8") if payload is not None else None
+            headers = {"Origin": ORIGIN}
+            if data is not None:
+              headers["Content-Type"] = "application/json"
+            req = urllib.request.Request(f"{WEB_BASE}{path}", data=data, headers=headers, method=method)
+            with opener.open(req, timeout=10) as res:
+              return res.status, json.loads(res.read().decode("utf-8"))
+
+          anon_opener = urllib.request.build_opener()
+          status, health = request_json(anon_opener, "GET", "/api/health")
+          assert status == 200 and health["status"] == "ok"
+
+          status, setup_before = request_json(anon_opener, "GET", "/api/setup/status")
+          assert status == 200
+          assert setup_before["initialized"] is False
+          assert setup_before["serverStatus"]["databaseConnected"] is True
+
+          disposable_email = "ci-owner@example.test"
+          disposable_pass = "CiDisposablePass123"
+          status, setup_res = request_json(
+            anon_opener,
+            "POST",
+            "/api/setup/initialize",
+            {
+              "name": "CI Owner",
+              "email": disposable_email,
+              "password": disposable_pass,
+              "companyName": "CI Corp",
+              "defaultDepartmentName": "Engineering",
+            },
+          )
+          assert status == 201 and setup_res["initialized"] is True
+
+          # Fresh CookieJar to verify explicit sign-in and Set-Cookie forwarding through Web proxy
+          jar = http.cookiejar.CookieJar()
+          authed_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          status, _ = request_json(
+            authed_opener,
+            "POST",
+            "/api/auth/sign-in/email",
+            {"email": disposable_email, "password": disposable_pass},
+          )
+          assert status == 200
+          cookie_header = "; ".join(f"{c.name}={c.value}" for c in jar)
+          assert cookie_header, "Expected Better Auth session cookie via Web proxy"
+
+          status, me = request_json(authed_opener, "GET", "/api/me")
+          assert status == 200
+          assert me["user"]["email"] == disposable_email
+          assert me["user"]["role"] == "instance_owner"
+
+          def ws_connect_and_read_frame(extra_headers=""):
+            req = (
+              "GET /ws HTTP/1.1\r\n"
+              "Host: 127.0.0.1:4000\r\n"
+              "Upgrade: websocket\r\n"
+              "Connection: Upgrade\r\n"
+              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+              "Sec-WebSocket-Version: 13\r\n"
+              f"{extra_headers}\r\n"
+            ).encode("ascii")
+            with socket.create_connection(("127.0.0.1", 4000), timeout=5) as sock:
+              sock.sendall(req)
+              buf = b""
+              while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                assert chunk, "Connection closed before HTTP 101 headers"
+                buf += chunk
+              header_bytes, rest = buf.split(b"\r\n\r\n", 1)
+              header_text = header_bytes.decode("utf-8", errors="replace")
+              assert "101 Switching Protocols" in header_text, header_text
+
+              while len(rest) < 2:
+                chunk = sock.recv(4096)
+                assert chunk, "Connection closed before WS frame header"
+                rest += chunk
+              opcode = rest[0] & 0x0F
+              length = rest[1] & 0x7F
+              offset = 2
+              if length == 126:
+                while len(rest) < 4:
+                  rest += sock.recv(4096)
+                length = struct.unpack("!H", rest[2:4])[0]
+                offset = 4
+              while len(rest) < offset + length:
+                chunk = sock.recv(4096)
+                assert chunk, "Connection closed before full WS payload"
+                rest += chunk
+              return opcode, rest[offset:offset + length]
+
+          # Unauthenticated /ws must reject cleanly with close code 4401
+          op_unauth, payload_unauth = ws_connect_and_read_frame()
+          assert op_unauth == 8, f"Expected close frame (8) for unauthenticated WS, got {op_unauth}"
+          close_code = struct.unpack("!H", payload_unauth[:2])[0]
+          assert close_code == 4401, f"Expected close code 4401, got {close_code}"
+
+          # Authenticated /ws must emit {"type":"connected", ...}
+          op_auth, payload_auth = ws_connect_and_read_frame(f"Cookie: {cookie_header}\r\n")
+          assert op_auth == 1, f"Expected text frame (1) for authenticated WS, got {op_auth}"
+          ws_msg = json.loads(payload_auth.decode("utf-8"))
+          assert ws_msg["type"] == "connected" and ws_msg["role"] == "instance_owner", ws_msg
+          print("API setup, auth cookie proxy, and WebSocket auth/unauth checks passed.")
+          PY
+
+          # Verify container restart recovery and persistent DB state
+          docker restart dockpilot-ci-api dockpilot-ci-web
+          wait_healthy dockpilot-ci-api
+          wait_healthy dockpilot-ci-web
+          curl -fsS http://127.0.0.1:3000/api/setup/status | grep -q '"initialized":true'
+
+          # Verify graceful SIGTERM shutdown (no SIGKILL 137, no OOMKilled)
+          docker stop -t 10 dockpilot-ci-web dockpilot-ci-api
+          API_EXIT="$(docker inspect --format '{{.State.ExitCode}}' dockpilot-ci-api)"
+          WEB_EXIT="$(docker inspect --format '{{.State.ExitCode}}' dockpilot-ci-web)"
+          API_OOM="$(docker inspect --format '{{.State.OOMKilled}}' dockpilot-ci-api)"
+          WEB_OOM="$(docker inspect --format '{{.State.OOMKilled}}' dockpilot-ci-web)"
+          test "$API_EXIT" = "0"
+          test "$API_OOM" = "false"
+          test "$WEB_OOM" = "false"
+          test "$WEB_EXIT" = "0" -o "$WEB_EXIT" = "143"
+
+  arm64-build-check:
+    name: ARM64 Build & Smoke Check (QEMU)
+    needs: amd64-build-and-runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup QEMU for ARM64
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build DockPilot API image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.server
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: dockpilot-api:arm64-test
+          cache-from: type=gha,scope=api-arm64
+          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=api-arm64' || '' }}
+
+      - name: Build DockPilot Web image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.web
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: dockpilot-web:arm64-test
+          cache-from: type=gha,scope=web-arm64
+          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,mode=max,scope=web-arm64' || '' }}
+
+      - name: Smoke-test Node runtime and module loading on linux/arm64 under QEMU
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/arm64 --entrypoint /bin/sh dockpilot-api:arm64-test -c '
+            cd /app/apps/api && node -e "
+              Promise.all([import(\"fastify\"), import(\"better-auth\"), import(\"dockerode\"), import(\"pg\")]).then(() => {
+                console.log(\"API_ARM64_SMOKE_OK\", process.arch);
+              }).catch((err) => { console.error(err); process.exit(1); });
+            " && node --check /app/apps/api/dist/index.js
+          '
+          docker run --rm --platform linux/arm64 --entrypoint /bin/sh dockpilot-web:arm64-test -c '
+            test "$(id -u)" = "1001" &&
+            node --check /app/apps/web/server.js &&
+            cd /app/apps/web && node -e "require(\"next\"); require(\"react\"); console.log(\"WEB_ARM64_SMOKE_OK\", process.arch)"
+          '

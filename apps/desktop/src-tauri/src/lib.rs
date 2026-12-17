@@ -2,9 +2,9 @@ mod ssh_manager;
 
 use serde::Serialize;
 use ssh_manager::{
-    ActiveTunnel, HostKeyCheckResult, ServerProfile, desktop_data_dir, evaluate_known_hosts_content,
-    load_profiles, probe_local_api_health, save_profiles, scan_server_host_key, spawn_ssh_tunnel,
-    upsert_trusted_host_key, validate_host_or_user,
+    desktop_data_dir, evaluate_known_hosts_content, load_profiles, probe_local_api_health,
+    save_profiles, scan_server_host_key, spawn_ssh_tunnel, upsert_trusted_host_key,
+    validate_host_or_user, ActiveTunnel, HostKeyCheckResult, ServerProfile,
 };
 use std::fs;
 use std::sync::Mutex;
@@ -75,7 +75,10 @@ fn connect_ssh_tunnel(
     state: State<'_, DesktopState>,
     profile: ServerProfile,
 ) -> Result<TunnelStatusResponse, String> {
-    let mut guard = state.tunnel.lock().map_err(|_| "State lock poisoned".to_string())?;
+    let mut guard = state
+        .tunnel
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?;
     if let Some(mut old) = guard.take() {
         let _ = old.child.kill();
         let _ = old.child.wait();
@@ -98,7 +101,10 @@ fn connect_ssh_tunnel(
 
 #[tauri::command]
 fn disconnect_ssh_tunnel(state: State<'_, DesktopState>) -> Result<TunnelStatusResponse, String> {
-    let mut guard = state.tunnel.lock().map_err(|_| "State lock poisoned".to_string())?;
+    let mut guard = state
+        .tunnel
+        .lock()
+        .map_err(|_| "State lock poisoned".to_string())?;
     if let Some(mut active) = guard.take() {
         let _ = active.child.kill();
         let _ = active.child.wait();

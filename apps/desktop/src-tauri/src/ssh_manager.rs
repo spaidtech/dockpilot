@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -76,7 +76,10 @@ pub fn validate_host_or_user(value: &str, field: &str) -> Result<String, String>
     if trimmed.starts_with('-') {
         return Err(format!("{field} cannot start with '-'"));
     }
-    if trimmed.chars().any(|c| c.is_whitespace() || c == '\0' || c == ';' || c == '&' || c == '|') {
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c == '\0' || c == ';' || c == '&' || c == '|')
+    {
         return Err(format!("{field} contains disallowed characters"));
     }
     Ok(trimmed.to_string())
@@ -122,7 +125,8 @@ pub fn evaluate_known_hosts_content(
             };
         }
 
-        let stored_fp = compute_fingerprint_via_ssh_keygen(line).unwrap_or_else(|_| "stored-key-mismatch".to_string());
+        let stored_fp = compute_fingerprint_via_ssh_keygen(line)
+            .unwrap_or_else(|_| "stored-key-mismatch".to_string());
         return HostKeyCheckResult {
             status: HostKeyStatus::Changed,
             host_entry: target_entry,
@@ -211,7 +215,10 @@ pub fn scan_server_host_key(host: &str, ssh_port: u16) -> Result<(String, String
     Ok((key_line, fp))
 }
 
-pub fn upsert_trusted_host_key(known_hosts_path: &Path, public_key_line: &str) -> Result<(), String> {
+pub fn upsert_trusted_host_key(
+    known_hosts_path: &Path,
+    public_key_line: &str,
+) -> Result<(), String> {
     if let Some(parent) = known_hosts_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating known_hosts dir: {e}"))?;
     }
@@ -252,11 +259,20 @@ pub fn spawn_ssh_tunnel(
 
     let (scanned_line, scanned_fp) = scan_server_host_key(&safe_host, profile.ssh_port)?;
     let kh_text = fs::read_to_string(known_hosts_path).unwrap_or_default();
-    let check = evaluate_known_hosts_content(&kh_text, &safe_host, profile.ssh_port, &scanned_line, &scanned_fp);
+    let check = evaluate_known_hosts_content(
+        &kh_text,
+        &safe_host,
+        profile.ssh_port,
+        &scanned_line,
+        &scanned_fp,
+    );
     match check.status {
         HostKeyStatus::Trusted => {}
         HostKeyStatus::Unknown => {
-            return Err("Unknown SSH host key. Verify and trust the fingerprint before connecting.".to_string());
+            return Err(
+                "Unknown SSH host key. Verify and trust the fingerprint before connecting."
+                    .to_string(),
+            );
         }
         HostKeyStatus::Changed => {
             return Err(format!(
@@ -277,7 +293,10 @@ pub fn spawn_ssh_tunnel(
         "-o".to_string(),
         "StrictHostKeyChecking=yes".to_string(),
         "-o".to_string(),
-        format!("UserKnownHostsFile=\"{}\"", known_hosts_path.to_string_lossy()),
+        format!(
+            "UserKnownHostsFile=\"{}\"",
+            known_hosts_path.to_string_lossy()
+        ),
         "-o".to_string(),
         "ServerAliveInterval=15".to_string(),
         "-o".to_string(),
@@ -294,7 +313,9 @@ pub fn spawn_ssh_tunnel(
             .as_deref()
             .map(|p| p.trim())
             .filter(|p| !p.is_empty())
-            .ok_or_else(|| "Private key file path is required for key_file authentication".to_string())?;
+            .ok_or_else(|| {
+                "Private key file path is required for key_file authentication".to_string()
+            })?;
         if !Path::new(key_path).exists() {
             return Err(format!("SSH private key file not found: {key_path}"));
         }
@@ -323,10 +344,7 @@ pub fn spawn_ssh_tunnel(
             if let Some(mut stderr) = child.stderr.take() {
                 let _ = stderr.read_to_string(&mut err_msg);
             }
-            return Err(format!(
-                "SSH tunnel exited ({status}): {}",
-                err_msg.trim()
-            ));
+            return Err(format!("SSH tunnel exited ({status}): {}", err_msg.trim()));
         }
 
         if probe_local_api_health(profile.local_port) {
@@ -345,12 +363,13 @@ pub fn spawn_ssh_tunnel(
 
 pub fn probe_local_api_health(local_port: u16) -> bool {
     let addr = format!("127.0.0.1:{local_port}");
-    if let Ok(mut stream) = TcpStream::connect_timeout(
-        &addr.parse().unwrap(),
-        Duration::from_millis(500),
-    ) {
+    if let Ok(mut stream) =
+        TcpStream::connect_timeout(&addr.parse().unwrap(), Duration::from_millis(500))
+    {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-        let req = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{local_port}\r\nConnection: close\r\n\r\n");
+        let req = format!(
+            "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{local_port}\r\nConnection: close\r\n\r\n"
+        );
         if stream.write_all(req.as_bytes()).is_ok() {
             let mut buf = [0u8; 256];
             if let Ok(n) = stream.read(&mut buf) {
@@ -392,7 +411,10 @@ mod tests {
     #[test]
     fn formats_known_hosts_entry_with_non_default_port() {
         assert_eq!(format_known_hosts_entry("10.0.0.5", 22), "10.0.0.5");
-        assert_eq!(format_known_hosts_entry("10.0.0.5", 2222), "[10.0.0.5]:2222");
+        assert_eq!(
+            format_known_hosts_entry("10.0.0.5", 2222),
+            "[10.0.0.5]:2222"
+        );
     }
 
     #[test]

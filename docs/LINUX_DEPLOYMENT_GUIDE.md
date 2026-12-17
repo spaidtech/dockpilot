@@ -5,6 +5,7 @@ This guide covers installing, operating, upgrading, and safely uninstalling **Do
 ## 1. Prerequisites
 
 - Fresh Ubuntu 24.04 LTS server (minimum **950 MB RAM**, **8 GB** free disk in `/var`)
+- **Compact ~3.8 GiB RAM VPS recommendation**: Add a 2 GiB swap file (`sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`) if building Node/Next.js user apps alongside PostgreSQL and running containers (`DEFAULT_BUILD_MEMORY_MB` defaults to `2048`).
 - Root or `sudo` shell access
 - Required inbound firewall ports:
   - `22/tcp` (SSH & DockPilot Desktop SSH tunnel)

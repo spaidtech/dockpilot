@@ -83,14 +83,6 @@ case "$cmd" in
       exit 1
     fi
 
-    if [ -f "$ENV_FILE" ] && [ "$TARGET_VERSION" != "$CURRENT_VERSION" ]; then
-      TMP_ENV="${ENV_FILE}.tmp.$$"
-      grep -v '^DOCKPILOT_VERSION=' "$ENV_FILE" > "$TMP_ENV" || true
-      printf 'DOCKPILOT_VERSION=%s\n' "$TARGET_VERSION" >> "$TMP_ENV"
-      chmod 600 "$TMP_ENV"
-      mv -f "$TMP_ENV" "$ENV_FILE"
-    fi
-
     echo "Waiting for updated DockPilot API and Web health checks..."
     HEALTHY=0
     ATTEMPT=0
@@ -104,9 +96,17 @@ case "$cmd" in
     done
 
     if [ "$HEALTHY" -ne 1 ]; then
-      echo "Error: Updated services failed health checks within 120s. Recent logs:" >&2
+      echo "Error: Updated services failed health checks within 120s (${ENV_FILE} DOCKPILOT_VERSION left at '${CURRENT_VERSION}'). Recent logs:" >&2
       compose_cmd logs --tail=50 dockpilot-api dockpilot-web >&2 || true
       exit 1
+    fi
+
+    if [ -f "$ENV_FILE" ] && [ "$TARGET_VERSION" != "$CURRENT_VERSION" ]; then
+      TMP_ENV="${ENV_FILE}.tmp.$$"
+      grep -v '^DOCKPILOT_VERSION=' "$ENV_FILE" > "$TMP_ENV" || true
+      printf 'DOCKPILOT_VERSION=%s\n' "$TARGET_VERSION" >> "$TMP_ENV"
+      chmod 600 "$TMP_ENV"
+      mv -f "$TMP_ENV" "$ENV_FILE"
     fi
 
     echo "DockPilot updated cleanly to '${TARGET_VERSION}' (persistent volumes preserved)."

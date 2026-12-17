@@ -200,7 +200,7 @@ chmod 600 "${DOCKPILOT_VAR}/traefik/acme/acme.json"
 
 # Install Compose stack if running from checked-out source or release bundle
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." 2>/dev/null && pwd || true)"
+REPO_ROOT="$(if cd "${SCRIPT_DIR}/.." 2>/dev/null; then pwd; fi)"
 if [ -n "${REPO_ROOT}" ] && [ "${REPO_ROOT}" != "${DOCKPILOT_OPT}" ] && [ -f "${REPO_ROOT}/docker/docker-compose.yml" ]; then
   log "Deploying control plane from ${REPO_ROOT}..."
   cp -a "${REPO_ROOT}/." "${DOCKPILOT_OPT}/"
@@ -238,7 +238,9 @@ EOF
 
   log "Waiting for DockPilot API and Web health checks..."
   API_HEALTHY=0
-  for i in $(seq 1 90); do
+  ATTEMPT=0
+  while [ "$ATTEMPT" -lt 90 ]; do
+    ATTEMPT=$((ATTEMPT + 1))
     if curl -fsS http://127.0.0.1:4000/api/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then
       API_HEALTHY=1
       log "DockPilot API and Web Dashboard are healthy!"

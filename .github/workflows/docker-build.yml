@@ -474,10 +474,17 @@ jobs:
           set -euo pipefail
           docker run --rm --platform linux/arm64 --entrypoint /bin/sh dockpilot-api:arm64-test -c '
             cd /app/apps/api && node -e "
-              Promise.all([import(\"fastify\"), import(\"better-auth\"), import(\"dockerode\"), import(\"pg\")]).then(() => {
+              Promise.all([import(\"fastify\"), import(\"better-auth\"), import(\"@dockpilot/db\"), import(\"@dockpilot/infra\"), import(\"./dist/app.js\")]).then(([, , db, infra, appMod]) => {
+                const engine = new infra.DockerEngine();
+                if (typeof db.createDbConnection !== \"function\" || typeof engine.ping !== \"function\" || typeof appMod.createApp !== \"function\") {
+                  throw new Error(\"Unexpected exports from API production graph\");
+                }
                 console.log(\"API_ARM64_SMOKE_OK\", process.arch);
               }).catch((err) => { console.error(err); process.exit(1); });
-            " && node --check /app/apps/api/dist/index.js
+            " &&
+            (cd /app/packages/infra && node -e "import(\"dockerode\").then(() => console.log(\"INFRA_DOCKERODE_OK\")).catch((e)=>{console.error(e);process.exit(1);})") &&
+            (cd /app/packages/db && node -e "import(\"pg\").then(() => console.log(\"DB_PG_OK\")).catch((e)=>{console.error(e);process.exit(1);})") &&
+            node --check /app/apps/api/dist/index.js
           '
           docker run --rm --platform linux/arm64 --entrypoint /bin/sh dockpilot-web:arm64-test -c '
             test "$(id -u)" = "1001" &&

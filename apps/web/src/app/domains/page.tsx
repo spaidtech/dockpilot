@@ -3,12 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import { Globe, Plus, CheckCircle2, Trash2 } from 'lucide-react';
 import { DashboardShell } from '@/components/shell';
-import { Button, Card, CardContent, CardHeader, Input, Select, StatusBadge } from '@/components/ui';
+import { AlertBanner, Button, Card, CardContent, CardHeader, Input, Select, StatusBadge, Table, Td, Th } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
 
 interface DomainRow {
   id: string;
   projectId: string;
+  serviceId: string | null;
   hostname: string;
   kind: string;
   dnsVerified: boolean;
@@ -21,11 +22,19 @@ interface ProjectOption {
   name: string;
 }
 
+interface ServiceOption {
+  id: string;
+  name: string;
+  serviceType: string;
+}
+
 function DomainsContent() {
   const [domains, setDomains] = useState<DomainRow[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [services, setServices] = useState<ServiceOption[]>([]);
   const [serverIp, setServerIp] = useState<string | null>(null);
   const [projectId, setProjectId] = useState('');
+  const [serviceId, setServiceId] = useState('');
   const [hostname, setHostname] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -44,13 +53,34 @@ function DomainsContent() {
     void loadAll();
   }, []);
 
+  useEffect(() => {
+    if (!projectId) {
+      setServices([]);
+      setServiceId('');
+      return;
+    }
+    apiFetch<{ services: ServiceOption[] }>(`/api/projects/${projectId}/services`)
+      .then((res) => {
+        setServices(res.services);
+        setServiceId(res.services[0]?.id ?? '');
+      })
+      .catch(() => {
+        setServices([]);
+        setServiceId('');
+      });
+  }, [projectId]);
+
   async function addDomain(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     try {
       await apiFetch('/api/domains', {
         method: 'POST',
-        body: JSON.stringify({ projectId, hostname }),
+        body: JSON.stringify({
+          projectId,
+          serviceId: serviceId || undefined,
+          hostname,
+        }),
       });
       setHostname('');
       await loadAll();
@@ -77,30 +107,37 @@ function DomainsContent() {
   const projMap = new Map(projects.map((p) => [p.id, p.name]));
 
   return (
-    <div className="space-y-6">
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>
-      )}
+    <div className="space-y-4">
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
 
       <Card>
         <CardHeader>
-          <h2 className="text-sm font-semibold text-slate-900">Attach Custom Domain</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">Attach Custom Domain</h2>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-xs text-slate-500">
-            Point an <span className="font-mono font-semibold">A</span> record to{' '}
-            <span className="font-mono font-semibold">{serverIp || 'your server public IP'}</span> before verifying DNS for automatic Let’s Encrypt HTTPS certificates.
+          <p className="text-xs text-[var(--dp-text-secondary)]">
+            Point an <span className="font-mono font-semibold text-[var(--dp-text)]">A</span> record to{' '}
+            <span className="font-mono font-semibold text-[var(--dp-text)]">{serverIp || 'your server public IP'}</span>{' '}
+            before verifying DNS for automatic Let’s Encrypt HTTPS certificates.
           </p>
-          <form onSubmit={addDomain} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-            <Select className="sm:col-span-4" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+          <form onSubmit={addDomain} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+            <Select className="sm:col-span-3" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
             </Select>
+            <Select className="sm:col-span-3" value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+              <option value="">Default frontend / project root</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.serviceType})
+                </option>
+              ))}
+            </Select>
             <Input
-              className="sm:col-span-6"
+              className="sm:col-span-4"
               placeholder="app.yourdomain.com"
               required
               value={hostname}
@@ -115,41 +152,54 @@ function DomainsContent() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-sm font-semibold text-slate-900">Configured Domains & TLS</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">Configured Domains &amp; TLS</h2>
         </CardHeader>
-        <CardContent className="p-0">
-          {domains.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500">No domains configured yet.</div>
-          ) : (
-            <div className="divide-y divide-slate-100">
+        {domains.length === 0 ? (
+          <CardContent className="py-10 text-center text-xs text-[var(--dp-text-muted)]">
+            No domains configured yet.
+          </CardContent>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Hostname</Th>
+                <Th>Project</Th>
+                <Th>DNS Detail</Th>
+                <Th>TLS Status</Th>
+                <Th className="text-right">Actions</Th>
+              </tr>
+            </thead>
+            <tbody>
               {domains.map((d) => (
-                <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 font-semibold text-slate-900">
-                      <Globe className="h-3.5 w-3.5 text-slate-400" />
+                <tr key={d.id} className="hover:bg-[var(--dp-bg-elevated)]">
+                  <Td className="font-mono font-medium text-[var(--dp-text)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-[var(--dp-text-muted)]" />
                       {d.hostname}
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-600">
-                        {projMap.get(d.projectId) || 'Project'}
-                      </span>
-                    </div>
-                    {d.dnsDetail && <div className="text-slate-500">{d.dnsDetail}</div>}
-                  </div>
-                  <div className="flex items-center gap-2">
+                    </span>
+                  </Td>
+                  <Td>{projMap.get(d.projectId) || 'Project'}</Td>
+                  <Td className="text-[var(--dp-text-muted)]">{d.dnsDetail || '—'}</Td>
+                  <Td>
                     <StatusBadge status={d.sslStatus} />
-                    <Button size="sm" variant="outline" onClick={() => verifyDns(d.id)}>
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Verify DNS
-                    </Button>
-                    {d.kind === 'custom' && (
-                      <Button size="sm" variant="ghost" onClick={() => removeDomain(d.id)}>
-                        <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                  </Td>
+                  <Td className="text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button size="xs" variant="outline" onClick={() => verifyDns(d.id)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Verify DNS
                       </Button>
-                    )}
-                  </div>
-                </div>
+                      {d.kind === 'custom' && (
+                        <Button size="xs" variant="ghost" onClick={() => removeDomain(d.id)}>
+                          <Trash2 className="h-3.5 w-3.5 text-[var(--dp-error)]" />
+                        </Button>
+                      )}
+                    </div>
+                  </Td>
+                </tr>
               ))}
-            </div>
-          )}
-        </CardContent>
+            </tbody>
+          </Table>
+        )}
       </Card>
     </div>
   );

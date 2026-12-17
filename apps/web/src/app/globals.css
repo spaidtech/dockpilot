@@ -1,18 +1,71 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
-    --bg: #fafafa;
-    --surface: #ffffff;
-    --border: #e5e7eb;
-    --text: #0f172a;
-    --muted: #64748b;
+  :root,
+  [data-theme="dark"] {
+    --dp-bg: #0B0D10;
+    --dp-sidebar: #101318;
+    --dp-surface: #151A21;
+    --dp-surface-subtle: #1A2029;
+    --dp-surface-hover: #1E2530;
+    --dp-border: #252D38;
+    --dp-border-strong: #343F4E;
+    --dp-text: #E8EDF3;
+    --dp-text-secondary: #929CAB;
+    --dp-text-muted: #6C7685;
+    --dp-accent: #5B8DEF;
+    --dp-accent-hover: #4A7DE0;
+    --dp-accent-soft: rgba(91, 141, 239, 0.14);
+    --dp-success: #32B67A;
+    --dp-success-soft: rgba(50, 182, 122, 0.14);
+    --dp-warning: #E5A84B;
+    --dp-warning-soft: rgba(229, 168, 75, 0.14);
+    --dp-error: #E05B64;
+    --dp-error-soft: rgba(224, 91, 100, 0.14);
+    --dp-code-bg: #090B0E;
+    color-scheme: dark;
   }
 
+  [data-theme="light"] {
+    --dp-bg: #F6F8FA;
+    --dp-sidebar: #FFFFFF;
+    --dp-surface: #FFFFFF;
+    --dp-surface-subtle: #F1F4F8;
+    --dp-surface-hover: #EDF1F6;
+    --dp-border: #E5E9EF;
+    --dp-border-strong: #CBD3DE;
+    --dp-text: #17202B;
+    --dp-text-secondary: #657181;
+    --dp-text-muted: #8490A0;
+    --dp-accent: #326DE6;
+    --dp-accent-hover: #245BD0;
+    --dp-accent-soft: rgba(50, 109, 230, 0.10);
+    --dp-success: #1F9D64;
+    --dp-success-soft: rgba(31, 157, 100, 0.10);
+    --dp-warning: #BD811F;
+    --dp-warning-soft: rgba(189, 129, 31, 0.10);
+    --dp-error: #C83E48;
+    --dp-error-soft: rgba(200, 62, 72, 0.10);
+    --dp-code-bg: #F1F4F8;
+    color-scheme: light;
+  }
+
+  * {
+    border-color: var(--dp-border);
+  }
+
+  html,
   body {
-    background-color: var(--bg);
-    color: var(--text);
+    background-color: var(--dp-bg);
+    color: var(--dp-text);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 }

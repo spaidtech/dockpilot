@@ -617,6 +617,37 @@ describe('DockPilot API, Auth, RBAC, Deployment Pipeline, Webhooks, and WebSocke
     assert.equal(beCtr.env.CORS_ORIGIN, 'https://shop.example.com');
     assert.match(beCtr.env.DATABASE_URL, /^postgresql:\/\//);
 
+    // Frontend container automatically received backend public URL (never localhost)
+    const feCtr = containers.get(deployAll.json().deployments[1].containerId)!;
+    assert.equal(feCtr.env.VITE_API_URL, 'http://api.example.com');
+    assert.equal(feCtr.env.DOCKPILOT_PUBLIC_API_URL, 'http://api.example.com');
+    assert.equal(feCtr.env.DOCKPILOT_INTERNAL_BACKEND_URL, 'http://backend:4000');
+
+    // Connectivity summary + cross-project /api/services and /api/deployments endpoints
+    const connRes = await appBundle.app.inject({
+      method: 'GET',
+      url: `/api/projects/${fsProjectId}/connectivity`,
+      headers: { cookie: ownerCookie },
+    });
+    assert.equal(connRes.statusCode, 200);
+    assert.equal(connRes.json().frontends[0].targetPublicApiUrl, 'http://api.example.com');
+
+    const allSvcRes = await appBundle.app.inject({
+      method: 'GET',
+      url: '/api/services',
+      headers: { cookie: ownerCookie },
+    });
+    assert.equal(allSvcRes.statusCode, 200);
+    assert.ok(allSvcRes.json().services.length >= 2);
+
+    const depListRes = await appBundle.app.inject({
+      method: 'GET',
+      url: '/api/deployments',
+      headers: { cookie: ownerCookie },
+    });
+    assert.equal(depListRes.statusCode, 200);
+    assert.ok(depListRes.json().deployments.length >= 2);
+
     // Per-service Traefik dynamic files written for both shop.example.com and api.example.com
     const feTraefik = await fs.readFile(
       path.join(tmpDir, 'traefik', 'dynamic', 'service-shop-platform-frontend.yml'),

@@ -18,10 +18,14 @@ describe('@dockpilot/infra', () => {
       port: 80,
       packageManager: 'npm',
       backendProxy: { host: 'backend', port: 4000 },
+      buildArgKeys: ['VITE_API_URL'],
     });
 
     assert.ok(spec.dockerfile.includes('FROM node:22-alpine AS builder'));
     assert.ok(spec.dockerfile.includes('FROM nginx:1.27-alpine'));
+    assert.ok(spec.dockerfile.includes('ARG VITE_API_URL'));
+    assert.ok(spec.dockerfile.includes('ENV VITE_API_URL=$VITE_API_URL'));
+    assert.ok(spec.dockerfile.includes('99-dockpilot-env.sh'));
     assert.ok(spec.nginxConf?.includes('proxy_pass http://backend:4000'));
     assert.ok(spec.nginxConf?.includes('try_files $uri $uri/ /index.html;'));
 

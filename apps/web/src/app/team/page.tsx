@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { UserPlus, Building2, Shield } from 'lucide-react';
 import { ROLES } from '@dockpilot/shared';
 import { DashboardShell, type SessionUser } from '@/components/shell';
-import { Button, Card, CardContent, CardHeader, Input, Select } from '@/components/ui';
+import { AlertBanner, Button, Card, CardContent, CardHeader, Input, Select, Table, Td, Th } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
 
 interface Department {
@@ -125,23 +125,21 @@ function TeamContent({ currentUser }: { currentUser: SessionUser }) {
   const isAdmin = currentUser.role === 'instance_owner' || currentUser.role === 'company_admin';
 
   return (
-    <div className="space-y-6">
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>
-      )}
+    <div className="space-y-4">
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Building2 className="h-4 w-4" /> Departments
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Building2 className="h-4 w-4 text-[var(--dp-text-muted)]" /> Departments
             </h2>
           </CardHeader>
           <CardContent className="space-y-4">
             {isAdmin && (
               <form onSubmit={createDepartment} className="flex gap-2">
                 <Input
-                  placeholder="New department (e.g. HR, Marketing)"
+                  placeholder="New department (e.g. Platform, Product)"
                   required
                   value={deptName}
                   onChange={(e) => setDeptName(e.target.value)}
@@ -151,11 +149,11 @@ function TeamContent({ currentUser }: { currentUser: SessionUser }) {
                 </Button>
               </form>
             )}
-            <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            <div className="divide-y divide-[var(--dp-border-subtle)] rounded-md border border-[var(--dp-border)]">
               {departments.map((d) => (
                 <div key={d.id} className="px-3 py-2 text-xs">
-                  <div className="font-semibold text-slate-900">{d.name}</div>
-                  {d.description && <div className="text-slate-500">{d.description}</div>}
+                  <div className="font-semibold text-[var(--dp-text)]">{d.name}</div>
+                  {d.description && <div className="text-[var(--dp-text-muted)]">{d.description}</div>}
                 </div>
               ))}
             </div>
@@ -164,8 +162,8 @@ function TeamContent({ currentUser }: { currentUser: SessionUser }) {
 
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <UserPlus className="h-4 w-4" /> Invite Team Member
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <UserPlus className="h-4 w-4 text-[var(--dp-text-muted)]" /> Invite Team Member
             </h2>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -199,18 +197,18 @@ function TeamContent({ currentUser }: { currentUser: SessionUser }) {
             </form>
 
             {latestInviteUrl && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+              <div className="rounded-md border border-[rgba(50,182,122,0.3)] bg-[var(--dp-success-soft)] p-3 text-xs text-[var(--dp-success)]">
                 <div className="font-semibold">Single-use invitation link generated:</div>
                 <div className="mt-1 break-all font-mono">{latestInviteUrl}</div>
               </div>
             )}
 
             {invitations.length > 0 && (
-              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
+              <div className="divide-y divide-[var(--dp-border-subtle)] rounded-md border border-[var(--dp-border)] text-xs">
                 {invitations.slice(0, 5).map((inv) => (
                   <div key={inv.id} className="flex items-center justify-between px-3 py-2">
-                    <span>{inv.email}</span>
-                    <span className="text-slate-500">
+                    <span className="text-[var(--dp-text)]">{inv.email}</span>
+                    <span className="text-[var(--dp-text-muted)]">
                       {inv.acceptedAt ? 'Accepted' : inv.revokedAt ? 'Revoked' : 'Pending'}
                     </span>
                   </div>
@@ -223,56 +221,73 @@ function TeamContent({ currentUser }: { currentUser: SessionUser }) {
 
       <Card>
         <CardHeader>
-          <h2 className="text-sm font-semibold text-slate-900">Members</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">Members</h2>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y divide-slate-100">
+        <Table>
+          <thead>
+            <tr>
+              <Th>Name</Th>
+              <Th>Email</Th>
+              <Th className="text-right">Role</Th>
+            </tr>
+          </thead>
+          <tbody>
             {members.map((m) => (
-              <div key={m.id} className="flex items-center justify-between px-5 py-3 text-xs">
-                <div>
-                  <div className="font-semibold text-slate-900">{m.name}</div>
-                  <div className="text-slate-500">{m.email}</div>
-                </div>
-                {isAdmin && m.role !== 'instance_owner' && m.id !== currentUser.id ? (
-                  <Select
-                    className="w-44"
-                    value={m.role}
-                    onChange={(e) => updateRole(m.id, e.target.value)}
-                  >
-                    {ROLES.filter((r) => r !== 'instance_owner').map((r) => (
-                      <option key={r} value={r}>
-                        {r.replace(/_/g, ' ')}
-                      </option>
-                    ))}
-                  </Select>
-                ) : (
-                  <span className="rounded bg-slate-100 px-2 py-1 capitalize text-slate-700">
-                    {m.role.replace(/_/g, ' ')}
-                  </span>
-                )}
-              </div>
+              <tr key={m.id} className="hover:bg-[var(--dp-bg-elevated)]">
+                <Td className="font-medium text-[var(--dp-text)]">{m.name}</Td>
+                <Td className="text-[var(--dp-text-muted)]">{m.email}</Td>
+                <Td className="text-right">
+                  {isAdmin && m.role !== 'instance_owner' && m.id !== currentUser.id ? (
+                    <Select
+                      className="ml-auto w-44"
+                      value={m.role}
+                      onChange={(e) => updateRole(m.id, e.target.value)}
+                    >
+                      {ROLES.filter((r) => r !== 'instance_owner').map((r) => (
+                        <option key={r} value={r}>
+                          {r.replace(/_/g, ' ')}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <span className="inline-block rounded border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] px-2 py-0.5 text-[11px] capitalize text-[var(--dp-text-secondary)]">
+                      {m.role.replace(/_/g, ' ')}
+                    </span>
+                  )}
+                </Td>
+              </tr>
             ))}
-          </div>
-        </CardContent>
+          </tbody>
+        </Table>
       </Card>
 
       {auditLogs.length > 0 && (
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Shield className="h-4 w-4" /> Security Audit Log
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Shield className="h-4 w-4 text-[var(--dp-text-muted)]" /> Security Audit Log
             </h2>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y divide-slate-100 text-xs">
+          <Table>
+            <thead>
+              <tr>
+                <Th>Action</Th>
+                <Th>Resource</Th>
+                <Th className="text-right">Timestamp</Th>
+              </tr>
+            </thead>
+            <tbody>
               {auditLogs.slice(0, 15).map((log) => (
-                <div key={log.id} className="flex items-center justify-between px-5 py-2.5">
-                  <span className="font-mono text-slate-800">{log.action}</span>
-                  <span className="text-slate-500">{new Date(log.createdAt).toLocaleString()}</span>
-                </div>
+                <tr key={log.id} className="hover:bg-[var(--dp-bg-elevated)]">
+                  <Td className="font-mono text-[var(--dp-text)]">{log.action}</Td>
+                  <Td className="text-[var(--dp-text-secondary)]">{log.resourceType}</Td>
+                  <Td className="text-right text-[var(--dp-text-muted)]">
+                    {new Date(log.createdAt).toLocaleString()}
+                  </Td>
+                </tr>
               ))}
-            </div>
-          </CardContent>
+            </tbody>
+          </Table>
         </Card>
       )}
     </div>

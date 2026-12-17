@@ -3,15 +3,18 @@ import { z } from 'zod';
 import {
   type DockPilotDb,
   deployments,
+  departmentMembers,
   domains,
   githubConnections,
   projectEnvVars,
+  projectMembers,
   projectServices,
   projects,
   serviceDependencies,
   and,
   desc,
   eq,
+  inArray,
   isNull,
 } from '@dockpilot/db';
 import {
@@ -53,6 +56,66 @@ export function registerServiceRoutes(
     if (!access.allowed || !access.project) return { allowed: false as const };
     return { allowed: true as const, service, project: access.project };
   }
+
+  // List all authorized services across visible projects (for /services and /monitoring views)
+  app.get(
+    '/api/services',
+    { preHandler: [guards.requireAuth, guards.requirePermission('project:read')] },
+    async (req) => {
+      const user = req.authUser!;
+      let visibleProjects: Array<typeof projects.$inferSelect> = [];
+
+      if (user.role === 'instance_owner' || user.role === 'company_admin') {
+        visibleProjects = user.companyId
+          ? await db.select().from(projects).where(eq(projects.companyId, user.companyId))
+          : await db.select().from(projects);
+      } else {
+        const deptRows = await db
+          .select({ departmentId: departmentMembers.departmentId })
+          .from(departmentMembers)
+          .where(eq(departmentMembers.userId, user.id));
+        const projRows = await db
+          .select({ projectId: projectMembers.projectId })
+          .from(projectMembers)
+          .where(eq(projectMembers.userId, user.id));
+        const deptIds = deptRows.map((d) => d.departmentId);
+        const byDept = deptIds.length
+          ? await db.select().from(projects).where(inArray(projects.departmentId, deptIds))
+          : [];
+        const byProj = projRows.length
+          ? await db.select().from(projects).where(inArray(projects.id, projRows.map((p) => p.projectId)))
+          : [];
+        const map = new Map<string, typeof projects.$inferSelect>();
+        for (const p of [...byDept, ...byProj]) map.set(p.id, p);
+        visibleProjects = Array.from(map.values());
+      }
+
+      if (visibleProjects.length === 0) return { services: [] };
+      const projectIds = visibleProjects.map((p) => p.id);
+      const projMap = new Map(visibleProjects.map((p) => [p.id, p]));
+
+      const rows = await db
+        .select()
+        .from(projectServices)
+        .where(inArray(projectServices.projectId, projectIds));
+      const allDomains = await db
+        .select()
+        .from(domains)
+        .where(inArray(domains.projectId, projectIds));
+
+      return {
+        services: rows.map((s) => ({
+          ...s,
+          webhookSecretEnc: undefined,
+          projectName: projMap.get(s.projectId)?.name ?? 'Unknown',
+          projectSlug: projMap.get(s.projectId)?.slug ?? '',
+          domains: allDomains.filter(
+            (d) => d.serviceId === s.id || (d.serviceId === null && (s.serviceType === 'frontend' || s.serviceType === 'static')),
+          ),
+        })),
+      };
+    },
+  );
 
   // List services, dependencies, and suggested CORS origins for a project
   app.get(

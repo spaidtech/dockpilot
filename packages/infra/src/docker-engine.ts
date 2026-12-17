@@ -100,6 +100,7 @@ export class DockerEngine {
     dockerfileRelativePath?: string;
     tag: string;
     memoryMb?: number;
+    buildArgs?: Record<string, string>;
     onLog?: (chunk: string) => void;
   }): Promise<void> {
     let tempDockerfilePath: string | null = null;
@@ -129,6 +130,7 @@ export class DockerEngine {
         rm: true,
         forcerm: true,
         memory: (opts.memoryMb ?? 2048) * 1024 * 1024,
+        buildargs: opts.buildArgs && Object.keys(opts.buildArgs).length > 0 ? opts.buildArgs : undefined,
       });
 
       await new Promise<void>((resolve, reject) => {

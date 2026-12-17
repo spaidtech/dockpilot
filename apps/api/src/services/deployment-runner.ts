@@ -39,6 +39,10 @@ import {
 } from '@dockpilot/infra';
 import type { AppConfig } from '../config.js';
 import type { WebSocketHub } from '../ws/hub.js';
+import {
+  resolveServiceConnectivity,
+  type ResolvedServiceConnectivity,
+} from './connectivity.js';
 
 export interface InfraAdapter {
   engine: DockerEngine;
@@ -156,8 +160,14 @@ export class DeploymentRunner {
     service?: typeof projectServices.$inferSelect;
     secretValues: string[];
     appendDeployLog: (line: string) => Promise<void>;
-  }): Promise<Record<string, string>> {
+  }): Promise<{
+    runtimeEnv: Record<string, string>;
+    buildArgs: Record<string, string>;
+    connectivity: ResolvedServiceConnectivity | null;
+  }> {
     const runtimeEnv: Record<string, string> = {};
+    const buildArgs: Record<string, string> = {};
+    const explicitUserKeys = new Set<string>();
 
     // Project-wide env vars
     const projEnvRows = await this.db
@@ -173,8 +183,15 @@ export class DeploymentRunner {
     for (const row of projEnvRows) {
       const decrypted = decryptSecret(row.valueEnc, this.config.masterKeyHex);
       runtimeEnv[row.key] = decrypted;
-      if (row.isSecret && decrypted) opts.secretValues.push(decrypted);
+      explicitUserKeys.add(row.key);
+      if (row.isSecret && decrypted) {
+        opts.secretValues.push(decrypted);
+      } else if (!row.isSecret && !/[\r\n\0]/.test(decrypted)) {
+        buildArgs[row.key] = decrypted;
+      }
     }
+
+    let connectivity: ResolvedServiceConnectivity | null = null;
 
     // Service-specific env vars override project defaults
     if (opts.service) {
@@ -190,11 +207,38 @@ export class DeploymentRunner {
       for (const row of svcEnvRows) {
         const decrypted = decryptSecret(row.valueEnc, this.config.masterKeyHex);
         runtimeEnv[row.key] = decrypted;
-        if (row.isSecret && decrypted) opts.secretValues.push(decrypted);
+        explicitUserKeys.add(row.key);
+        if (row.isSecret && decrypted) {
+          opts.secretValues.push(decrypted);
+        } else if (!row.isSecret && !/[\r\n\0]/.test(decrypted)) {
+          buildArgs[row.key] = decrypted;
+        }
       }
 
-      if (opts.service.corsConfig) {
-        Object.assign(runtimeEnv, buildCorsEnvVars(opts.service.corsConfig));
+      connectivity = await resolveServiceConnectivity(this.db, opts.project.id, opts.service);
+
+      // Inject auto-discovered frontend API URLs (non-secret build + runtime) unless user explicitly set them
+      for (const [key, val] of Object.entries(connectivity.autoFrontendEnv)) {
+        if (!explicitUserKeys.has(key)) {
+          runtimeEnv[key] = val;
+          if (!/[\r\n\0]/.test(val) && key !== 'DOCKPILOT_INTERNAL_BACKEND_URL') {
+            buildArgs[key] = val;
+          }
+        }
+      }
+      if (connectivity.linkedBackend) {
+        await opts.appendDeployLog(
+          `Wired frontend connectivity to backend "${connectivity.linkedBackend.name}" (public=${connectivity.backendPublicUrl ?? '/api'}, internal=${connectivity.backendInternalUrl}).`,
+        );
+      }
+
+      if (connectivity.effectiveCorsConfig) {
+        Object.assign(runtimeEnv, buildCorsEnvVars(connectivity.effectiveCorsConfig));
+        if (connectivity.effectiveCorsConfig.allowedOrigins.length > 0) {
+          await opts.appendDeployLog(
+            `Configured backend CORS allowed origins: ${connectivity.effectiveCorsConfig.allowedOrigins.join(', ')}.`,
+          );
+        }
       }
 
       // Service discovery env hints for sibling services in the same project
@@ -274,7 +318,7 @@ export class DeploymentRunner {
       opts.secretValues.push(runtimeEnv.DATABASE_URL);
     }
 
-    return runtimeEnv;
+    return { runtimeEnv, buildArgs, connectivity };
   }
 
   private async executeServiceDeployment(deployment: typeof deployments.$inferSelect): Promise<void> {
@@ -344,7 +388,7 @@ export class DeploymentRunner {
       await this.db.update(projectServices).set({ status: 'building' }).where(eq(projectServices.id, service.id));
       await this.db.update(projects).set({ status: 'building' }).where(eq(projects.id, project.id));
 
-      const runtimeEnv = await this.ensureProjectPostgresAndRuntimeEnv({
+      const { runtimeEnv, buildArgs, connectivity } = await this.ensureProjectPostgresAndRuntimeEnv({
         project,
         projectNetwork,
         service,
@@ -432,38 +476,13 @@ export class DeploymentRunner {
               dockerfileRelativePath: service.dockerfilePath || 'Dockerfile',
               tag: imageRef,
               memoryMb: this.config.defaultBuildMemoryMb,
+              buildArgs,
               onLog: (chunk) => {
                 void appendBuildLog(chunk);
               },
             });
           } else {
-            let backendProxy: { host: string; port: number } | null = null;
-            if (service.serviceType === 'frontend' || service.serviceType === 'static') {
-              const deps = await this.db
-                .select()
-                .from(serviceDependencies)
-                .where(eq(serviceDependencies.serviceId, service.id));
-              if (deps.length > 0) {
-                const siblingServices = await this.db
-                  .select()
-                  .from(projectServices)
-                  .where(eq(projectServices.projectId, project.id));
-                const backendDep = siblingServices.find(
-                  (s) => s.serviceType === 'backend' && deps.some((d) => d.dependsOnServiceId === s.id),
-                );
-                if (backendDep) {
-                  const backendDomains = await this.db
-                    .select({ id: domains.id })
-                    .from(domains)
-                    .where(eq(domains.serviceId, backendDep.id))
-                    .limit(1);
-                  if (backendDomains.length === 0) {
-                    backendProxy = { host: backendDep.slug, port: backendDep.internalPort };
-                  }
-                }
-              }
-            }
-
+            const backendProxy = connectivity?.backendProxy ?? null;
             const spec = generateDockerfile({
               frameworkId: service.framework,
               subDirectory: service.rootDirectory,
@@ -473,6 +492,7 @@ export class DeploymentRunner {
               port: service.internalPort,
               packageManager: analysis.primary.packageManager,
               backendProxy,
+              buildArgKeys: Object.keys(buildArgs),
             });
             await this.infra.engine.buildImageFromContext({
               contextDir: svcWorkspace,
@@ -480,6 +500,7 @@ export class DeploymentRunner {
               nginxConfContent: spec.nginxConf,
               tag: imageRef,
               memoryMb: this.config.defaultBuildMemoryMb,
+              buildArgs,
               onLog: (chunk) => {
                 void appendBuildLog(chunk);
               },
@@ -674,7 +695,7 @@ export class DeploymentRunner {
     try {
       await this.db.update(projects).set({ status: 'building' }).where(eq(projects.id, project.id));
 
-      const runtimeEnv = await this.ensureProjectPostgresAndRuntimeEnv({
+      const { runtimeEnv } = await this.ensureProjectPostgresAndRuntimeEnv({
         project,
         projectNetwork,
         secretValues,

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Rocket,
@@ -15,10 +16,26 @@ import {
   Webhook,
   Layers,
   ShieldCheck,
+  Network,
+  ArrowRight,
+  Database,
+  CheckCircle2,
 } from 'lucide-react';
 import { SUPPORTED_FRAMEWORKS } from '@dockpilot/shared';
 import { DashboardShell } from '@/components/shell';
-import { Button, Card, CardContent, CardHeader, Input, Select, StatusBadge } from '@/components/ui';
+import {
+  AlertBanner,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Input,
+  Select,
+  StatusBadge,
+  Table,
+  Td,
+  Th,
+} from '@/components/ui';
 import { apiFetch, getWebSocketUrl } from '@/lib/api';
 
 interface ServiceItem {
@@ -77,6 +94,44 @@ interface ProjectDetailResponse {
   database: { id: string; name: string; status: string; hostAlias: string; port: number } | null;
 }
 
+interface ProjectConnectivityResponse {
+  projectId: string;
+  projectNetwork: string;
+  frontends: Array<{
+    serviceId: string;
+    name: string;
+    slug: string;
+    framework: string;
+    status: string;
+    publicUrls: string[];
+    linkedBackendSlug: string | null;
+    linkedBackendName: string | null;
+    targetPublicApiUrl: string | null;
+    internalProxyUrl: string | null;
+    injectedBuildEnvKeys: string[];
+  }>;
+  backends: Array<{
+    serviceId: string;
+    name: string;
+    slug: string;
+    status: string;
+    internalPort: number;
+    internalUrl: string;
+    publicUrls: string[];
+    corsEnabled: boolean;
+    effectiveCorsOrigins: string[];
+    storedCorsOrigins: string[];
+  }>;
+  database: {
+    configured: boolean;
+    id?: string;
+    name?: string;
+    status?: string;
+    internalUrl?: string;
+  };
+  warnings: string[];
+}
+
 interface EnvVarItem {
   id: string;
   key: string;
@@ -89,6 +144,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
   const router = useRouter();
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
   const [services, setServices] = useState<ServiceItem[]>([]);
+  const [connectivity, setConnectivity] = useState<ProjectConnectivityResponse | null>(null);
   const [suggestedCorsOrigins, setSuggestedCorsOrigins] = useState<string[]>([]);
   const [showAddService, setShowAddService] = useState(false);
   const [newSvcName, setNewSvcName] = useState('');
@@ -110,21 +166,25 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
   const [newEnvValue, setNewEnvValue] = useState('');
   const [newEnvSecret, setNewEnvSecret] = useState(true);
   const [webhookInfo, setWebhookInfo] = useState<{ webhookUrl: string; webhookSecret: string | null } | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
-      const [proj, svcRes, envs, logs] = await Promise.all([
+      const [proj, svcRes, envs, logs, connRes] = await Promise.all([
         apiFetch<ProjectDetailResponse>(`/api/projects/${projectId}`),
         apiFetch<{ services: ServiceItem[]; suggestedCorsOrigins: string[] }>(`/api/projects/${projectId}/services`),
         apiFetch<{ envVars: EnvVarItem[] }>(`/api/projects/${projectId}/env`),
         apiFetch<{ logs: string }>(`/api/projects/${projectId}/logs`).catch(() => ({ logs: '' })),
+        apiFetch<ProjectConnectivityResponse>(`/api/projects/${projectId}/connectivity`).catch(() => null),
       ]);
       setDetail(proj);
       setServices(svcRes.services);
       setSuggestedCorsOrigins(svcRes.suggestedCorsOrigins);
       setEnvVars(envs.envVars);
       setRuntimeLogs(logs.logs);
+      setConnectivity(connRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load project');
     }
@@ -262,6 +322,33 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
     await loadData();
   }
 
+  async function syncConnectivity(redeploy: boolean) {
+    setError(null);
+    setSyncNotice(null);
+    setSyncing(true);
+    try {
+      const res = await apiFetch<{
+        synced: boolean;
+        triggeredDeployments: string[];
+        connectivity: ProjectConnectivityResponse;
+      }>(`/api/projects/${projectId}/connectivity/sync`, {
+        method: 'POST',
+        body: JSON.stringify({ redeploy }),
+      });
+      setConnectivity(res.connectivity);
+      setSyncNotice(
+        redeploy && res.triggeredDeployments.length > 0
+          ? `Connectivity synced and queued ${res.triggeredDeployments.length} deployment(s).`
+          : 'Connectivity links and CORS defaults synced. Redeploy services to bake updated frontend build variables.',
+      );
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to sync connectivity');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   function openCorsEditor(svc: ServiceItem) {
     setCorsServiceId(svc.id);
     setCorsTestResult(null);
@@ -316,29 +403,37 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
     }
   }
 
-  if (!detail) return <div className="text-sm text-slate-500">{error || 'Loading project…'}</div>;
+  if (!detail) {
+    return (
+      <div className="py-12 text-center text-xs text-[var(--dp-text-muted)]">
+        {error || 'Loading project details…'}
+      </div>
+    );
+  }
 
   const { project, domains, deployments, database } = detail;
   const primaryDomain = domains[0];
 
   return (
-    <div className="space-y-6">
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>
-      )}
+    <div className="space-y-4">
+      {error && <AlertBanner variant="error">{error}</AlertBanner>}
+      {syncNotice && <AlertBanner variant="success">{syncNotice}</AlertBanner>}
 
-      {/* Header Actions */}
+      {/* Header bar */}
       <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-4">
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 py-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <h2 className="text-lg font-semibold text-slate-900">{project.name}</h2>
+              <h2 className="text-[15px] font-semibold tracking-tight text-[var(--dp-text)]">{project.name}</h2>
               <StatusBadge status={project.status} />
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-              <span>{project.framework}</span>
-              <span>·</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--dp-text-muted)]">
+              <span className="rounded border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] px-1.5 py-0.5 font-mono text-[var(--dp-text-secondary)]">
+                {project.framework}
+              </span>
               <span className="font-mono">{project.branch}</span>
+              <span>·</span>
+              <span className="capitalize">{project.hostingType}</span>
               {primaryDomain && (
                 <>
                   <span>·</span>
@@ -346,7 +441,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
                     href={`${primaryDomain.sslStatus === 'active' ? 'https' : 'http'}://${primaryDomain.hostname}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-slate-800 hover:underline"
+                    className="inline-flex items-center gap-1 font-medium text-[var(--dp-accent)] hover:underline"
                   >
                     {primaryDomain.hostname}
                     <ExternalLink className="h-3 w-3" />
@@ -356,7 +451,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="outline" onClick={() => containerAction('start')}>
               <Play className="h-3.5 w-3.5" /> Start
             </Button>
@@ -367,25 +462,148 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
               <RefreshCw className="h-3.5 w-3.5" /> Restart
             </Button>
             <Button size="sm" onClick={triggerDeploy}>
-              <Rocket className="h-3.5 w-3.5" /> Redeploy
+              <Rocket className="h-3.5 w-3.5" /> Deploy Project
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      {/* Project Services & CORS Manager */}
+      {/* Full-Stack Connectivity & Routing */}
+      {connectivity && (connectivity.frontends.length > 0 || connectivity.backends.length > 0) && (
+        <Card>
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Network className="h-4 w-4 text-[var(--dp-accent)]" />
+              <div>
+                <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">
+                  Full-Stack Connectivity &amp; Routing
+                </h3>
+                <p className="text-[11px] text-[var(--dp-text-muted)]">
+                  Docker network <span className="font-mono text-[var(--dp-text-secondary)]">{connectivity.projectNetwork}</span>
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="outline" disabled={syncing} onClick={() => void syncConnectivity(false)}>
+                Sync Config
+              </Button>
+              <Button size="xs" disabled={syncing} onClick={() => void syncConnectivity(true)}>
+                <RefreshCw className="h-3 w-3" /> Sync &amp; Redeploy
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {connectivity.warnings.length > 0 && (
+              <AlertBanner variant="warning">
+                <ul className="list-disc space-y-0.5 pl-4">
+                  {connectivity.warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </AlertBanner>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {connectivity.frontends.map((fe) => (
+                <div
+                  key={fe.serviceId}
+                  className="rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3 text-xs space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--dp-text)]">Frontend: {fe.name}</span>
+                    <StatusBadge status={fe.status} />
+                  </div>
+                  <div className="space-y-1 text-[11px] text-[var(--dp-text-secondary)]">
+                    <div>
+                      Public URL:{' '}
+                      <span className="font-mono text-[var(--dp-text)]">
+                        {fe.publicUrls[0] || 'Pending domain'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>API Target</span>
+                      <ArrowRight className="h-3 w-3 text-[var(--dp-text-muted)]" />
+                      <span className="font-mono font-medium text-[var(--dp-accent)]">
+                        {fe.targetPublicApiUrl || 'None paired'}
+                      </span>
+                    </div>
+                    {fe.internalProxyUrl && (
+                      <div>
+                        Nginx <span className="font-mono">/api/</span> internal proxy:{' '}
+                        <span className="font-mono text-[var(--dp-text)]">{fe.internalProxyUrl}</span>
+                      </div>
+                    )}
+                    {fe.injectedBuildEnvKeys.length > 0 && (
+                      <div className="pt-1 text-[10px] text-[var(--dp-text-muted)]">
+                        Build &amp; runtime vars injected:{' '}
+                        <span className="font-mono">{fe.injectedBuildEnvKeys.slice(0, 4).join(', ')}</span> +{' '}
+                        <span className="font-mono">/dockpilot-config.js</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {connectivity.backends.map((be) => (
+                <div
+                  key={be.serviceId}
+                  className="rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3 text-xs space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--dp-text)]">Backend: {be.name}</span>
+                    <StatusBadge status={be.status} />
+                  </div>
+                  <div className="space-y-1 text-[11px] text-[var(--dp-text-secondary)]">
+                    <div>
+                      Public API:{' '}
+                      <span className="font-mono text-[var(--dp-text)]">
+                        {be.publicUrls[0] || 'Internal-only (/api proxy)'}
+                      </span>
+                    </div>
+                    <div>
+                      Internal DNS: <span className="font-mono text-[var(--dp-text)]">{be.internalUrl}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <CheckCircle2 className="h-3 w-3 text-[var(--dp-success)]" />
+                      <span>CORS Origins:</span>
+                      <span className="font-mono text-[var(--dp-text)]">
+                        {be.effectiveCorsOrigins.length > 0
+                          ? be.effectiveCorsOrigins.join(', ')
+                          : 'None derived yet'}
+                      </span>
+                    </div>
+                    {connectivity.database.configured && (
+                      <div className="flex items-center gap-1 pt-0.5">
+                        <Database className="h-3 w-3 text-[var(--dp-text-muted)]" />
+                        <span className="font-mono text-[var(--dp-text-muted)]">
+                          {connectivity.database.internalUrl}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Services & CORS Manager */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <Layers className="h-4 w-4" /> Services ({services.length})
+          <h3 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+            <Layers className="h-4 w-4 text-[var(--dp-text-muted)]" /> Services ({services.length})
           </h3>
-          <Button size="sm" variant="outline" onClick={() => setShowAddService(!showAddService)}>
+          <Button size="xs" variant="outline" onClick={() => setShowAddService(!showAddService)}>
             <Plus className="h-3.5 w-3.5" /> Add Service
           </Button>
         </CardHeader>
         <CardContent className="space-y-4">
           {showAddService && (
-            <form onSubmit={addService} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+            <form
+              onSubmit={addService}
+              className="space-y-3 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3 text-xs"
+            >
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <Input required placeholder="Service Name (e.g. Admin)" value={newSvcName} onChange={(e) => setNewSvcName(e.target.value)} />
                 <Input required placeholder="slug (e.g. admin)" value={newSvcSlug} onChange={(e) => setNewSvcSlug(e.target.value.toLowerCase())} />
@@ -414,29 +632,29 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
             </form>
           )}
 
-          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          <div className="divide-y divide-[var(--dp-border-subtle)] rounded-md border border-[var(--dp-border)]">
             {services.map((svc) => (
               <div key={svc.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--dp-text)]">
                     <span>{svc.name}</span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal capitalize text-slate-600">
+                    <span className="rounded border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] px-1.5 py-0.5 text-[10px] font-normal capitalize text-[var(--dp-text-secondary)]">
                       {svc.serviceType}
                     </span>
                     <StatusBadge status={svc.status} />
                   </div>
-                  <div className="text-slate-500">
+                  <div className="text-[11px] text-[var(--dp-text-muted)]">
                     {svc.framework} · <span className="font-mono">{svc.branch}</span> · Port {svc.internalPort}
                     {svc.domains.length > 0 && ` · ${svc.domains.map((d) => d.hostname).join(', ')}`}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   {svc.serviceType === 'backend' && (
-                    <Button size="sm" variant="outline" onClick={() => openCorsEditor(svc)}>
+                    <Button size="xs" variant="outline" onClick={() => openCorsEditor(svc)}>
                       <ShieldCheck className="h-3.5 w-3.5" /> CORS
                     </Button>
                   )}
-                  <Button size="sm" variant="outline" onClick={() => deploySingleService(svc.id)}>
+                  <Button size="xs" variant="outline" onClick={() => deploySingleService(svc.id)}>
                     <Rocket className="h-3.5 w-3.5" /> Deploy Service
                   </Button>
                 </div>
@@ -445,20 +663,25 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
           </div>
 
           {corsServiceId && (
-            <form onSubmit={saveCorsConfig} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
-              <div className="font-semibold text-slate-900">CORS Configuration Manager</div>
-              <p className="text-slate-600">
-                DockPilot injects <span className="font-mono">CORS_ORIGIN</span> / <span className="font-mono">ALLOWED_ORIGINS</span> at runtime without rewriting your repository code.
+            <form
+              onSubmit={saveCorsConfig}
+              className="space-y-3 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-4 text-xs"
+            >
+              <div className="font-semibold text-[var(--dp-text)]">CORS Configuration Manager</div>
+              <p className="text-[var(--dp-text-secondary)]">
+                DockPilot injects <span className="font-mono text-[var(--dp-text)]">CORS_ORIGIN</span> /{' '}
+                <span className="font-mono text-[var(--dp-text)]">CORS_ORIGINS</span> /{' '}
+                <span className="font-mono text-[var(--dp-text)]">ALLOWED_ORIGINS</span> at runtime without rewriting repository code.
               </p>
               <div>
-                <label className="mb-1 block font-medium text-slate-700">Allowed Origins (comma-separated)</label>
+                <label className="mb-1 block font-medium text-[var(--dp-text-secondary)]">Allowed Origins (comma-separated)</label>
                 <Input
                   placeholder="https://shop.example.com"
                   value={corsOriginsText}
                   onChange={(e) => setCorsOriginsText(e.target.value)}
                 />
               </div>
-              <label className="flex items-center gap-2 text-slate-700">
+              <label className="flex items-center gap-2 text-[var(--dp-text-secondary)]">
                 <input type="checkbox" checked={corsCredentials} onChange={(e) => setCorsCredentials(e.target.checked)} />
                 Allow Credentials (wildcard * is forbidden when enabled)
               </label>
@@ -467,9 +690,13 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
                 <Button type="button" size="sm" variant="outline" onClick={testCorsPreflight}>Test Live Preflight</Button>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setCorsServiceId(null)}>Close</Button>
               </div>
-              {corsTestResult && <div className="rounded bg-white p-2 font-mono text-[11px]">{corsTestResult}</div>}
+              {corsTestResult && (
+                <div className="rounded border border-[var(--dp-border)] bg-[var(--dp-surface)] p-2 font-mono text-[11px] text-[var(--dp-text)]">
+                  {corsTestResult}
+                </div>
+              )}
               {services.find((s) => s.id === corsServiceId)?.corsGuidance && (
-                <pre className="overflow-auto rounded bg-slate-950 p-3 font-mono text-[11px] text-slate-200">
+                <pre className="overflow-auto rounded-md border border-[var(--dp-border)] bg-[#080A0D] p-3 font-mono text-[11px] text-[#D8E1EC]">
                   {services.find((s) => s.id === corsServiceId)?.corsGuidance?.snippet}
                 </pre>
               )}
@@ -483,21 +710,27 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Latest Deployment</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Latest Deployment</h3>
+              <p className="text-[11px] text-[var(--dp-text-muted)]">
                 Step: {activeDeployment.currentStep}
                 {activeDeployment.commitSha ? ` · Commit ${activeDeployment.commitSha.slice(0, 7)}` : ''}
               </p>
             </div>
-            <StatusBadge status={activeDeployment.status} />
+            <div className="flex items-center gap-2">
+              <StatusBadge status={activeDeployment.status} />
+              <Link
+                href={`/deployments/${activeDeployment.id}`}
+                className="text-[11px] font-medium text-[var(--dp-accent)] hover:underline"
+              >
+                Inspect →
+              </Link>
+            </div>
           </CardHeader>
           <CardContent className="space-y-3">
             {activeDeployment.errorMessage && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                {activeDeployment.errorMessage}
-              </div>
+              <AlertBanner variant="error">{activeDeployment.errorMessage}</AlertBanner>
             )}
-            <pre className="max-h-64 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-100">
+            <pre className="max-h-64 overflow-auto rounded-md border border-[var(--dp-border)] bg-[#080A0D] p-3 font-mono text-[11px] leading-relaxed text-[#D8E1EC]">
               {activeDeployment.buildLogs || activeDeployment.deployLogs || 'Waiting for build output…'}
               {activeDeployment.buildLogs && activeDeployment.deployLogs ? `\n${activeDeployment.deployLogs}` : ''}
             </pre>
@@ -508,13 +741,13 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
       {/* Runtime Container Logs */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">Live Application Logs</h3>
-          <Button size="sm" variant="outline" onClick={loadData}>
+          <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Live Application Logs</h3>
+          <Button size="xs" variant="outline" onClick={loadData}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
         </CardHeader>
         <CardContent>
-          <pre className="max-h-56 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">
+          <pre className="max-h-56 overflow-auto rounded-md border border-[var(--dp-border)] bg-[#080A0D] p-3 font-mono text-[11px] leading-relaxed text-[#D8E1EC]">
             {runtimeLogs || 'No container output available yet.'}
           </pre>
         </CardContent>
@@ -523,7 +756,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
       {/* Environment Variables */}
       <Card>
         <CardHeader>
-          <h3 className="text-sm font-semibold text-slate-900">Environment Variables</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Environment Variables</h3>
         </CardHeader>
         <CardContent className="space-y-4">
           <form onSubmit={addEnvVar} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -542,7 +775,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
               value={newEnvValue}
               onChange={(e) => setNewEnvValue(e.target.value)}
             />
-            <label className="sm:col-span-1 flex items-center gap-1 text-xs text-slate-600">
+            <label className="sm:col-span-1 flex items-center gap-1 text-xs text-[var(--dp-text-secondary)]">
               <input
                 type="checkbox"
                 checked={newEnvSecret}
@@ -556,25 +789,25 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
           </form>
 
           {envVars.length === 0 ? (
-            <p className="text-xs text-slate-500">No environment variables configured.</p>
+            <p className="text-xs text-[var(--dp-text-muted)]">No environment variables configured.</p>
           ) : (
-            <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            <div className="divide-y divide-[var(--dp-border-subtle)] rounded-md border border-[var(--dp-border)]">
               {envVars.map((ev) => (
                 <div key={ev.id} className="flex items-center justify-between px-3 py-2 text-xs">
                   <div className="min-w-0">
-                    <span className="font-mono font-semibold text-slate-900">{ev.key}</span>
-                    <span className="ml-3 font-mono text-slate-500">
+                    <span className="font-mono font-semibold text-[var(--dp-text)]">{ev.key}</span>
+                    <span className="ml-3 font-mono text-[var(--dp-text-muted)]">
                       {revealedValues[ev.id] ?? ev.valuePreview}
                     </span>
                   </div>
                   <div className="flex items-center gap-1">
                     {ev.isSecret && !revealedValues[ev.id] && (
-                      <Button size="sm" variant="ghost" onClick={() => revealEnv(ev.id)}>
+                      <Button size="xs" variant="ghost" onClick={() => revealEnv(ev.id)}>
                         <Eye className="h-3.5 w-3.5" /> Reveal
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" onClick={() => deleteEnv(ev.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                    <Button size="xs" variant="ghost" onClick={() => deleteEnv(ev.id)}>
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--dp-error)]" />
                     </Button>
                   </div>
                 </div>
@@ -587,50 +820,70 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
       {/* Deployment History + Rollback */}
       <Card>
         <CardHeader>
-          <h3 className="text-sm font-semibold text-slate-900">Deployment History & Rollback</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Deployment History &amp; Rollback</h3>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y divide-slate-100">
+        <Table>
+          <thead>
+            <tr>
+              <Th>Trigger</Th>
+              <Th>Branch / Commit</Th>
+              <Th>Status</Th>
+              <Th>Started</Th>
+              <Th className="text-right">Actions</Th>
+            </tr>
+          </thead>
+          <tbody>
             {deployments.map((d, index) => (
-              <div key={d.id} className="flex items-center justify-between px-5 py-3 text-xs">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    {d.triggerSource} · <span className="font-mono">{d.branch}</span>{' '}
-                    {d.commitSha ? `(${d.commitSha.slice(0, 7)})` : ''}
-                  </div>
-                  <div className="text-slate-500">{new Date(d.startedAt).toLocaleString()}</div>
-                </div>
-                <div className="flex items-center gap-2">
+              <tr key={d.id} className="hover:bg-[var(--dp-bg-elevated)]">
+                <Td className="capitalize">{d.triggerSource}</Td>
+                <Td className="font-mono">
+                  {d.branch} {d.commitSha ? `(${d.commitSha.slice(0, 7)})` : ''}
+                </Td>
+                <Td>
                   <StatusBadge status={d.status} />
-                  {index > 0 && d.status === 'succeeded' && (
-                    <Button size="sm" variant="outline" onClick={() => triggerRollback(d.id)}>
-                      <RotateCcw className="h-3 w-3" /> Rollback
-                    </Button>
-                  )}
-                </div>
-              </div>
+                </Td>
+                <Td className="text-[var(--dp-text-muted)]">{new Date(d.startedAt).toLocaleString()}</Td>
+                <Td className="text-right">
+                  <div className="inline-flex items-center gap-2">
+                    <Link
+                      href={`/deployments/${d.id}`}
+                      className="text-[11px] font-medium text-[var(--dp-accent)] hover:underline"
+                    >
+                      Details
+                    </Link>
+                    {index > 0 && d.status === 'succeeded' && (
+                      <Button size="xs" variant="outline" onClick={() => triggerRollback(d.id)}>
+                        <RotateCcw className="h-3 w-3" /> Rollback
+                      </Button>
+                    )}
+                  </div>
+                </Td>
+              </tr>
             ))}
-          </div>
-        </CardContent>
+          </tbody>
+        </Table>
       </Card>
 
-      {/* Webhook Auto-Redeploy & Database Info */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      {/* Webhook Auto-Redeploy & Danger Zone */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-              <Webhook className="h-4 w-4" /> GitHub Auto-Redeploy
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Webhook className="h-4 w-4 text-[var(--dp-text-muted)]" /> GitHub Auto-Redeploy
             </h3>
-            <Button size="sm" variant="outline" onClick={toggleWebhook}>
+            <Button size="xs" variant="outline" onClick={toggleWebhook}>
               {project.autoDeployEnabled ? 'Disable' : 'Enable'}
             </Button>
           </CardHeader>
-          <CardContent className="space-y-2 text-xs text-slate-600">
+          <CardContent className="space-y-2 text-xs text-[var(--dp-text-secondary)]">
             <p>
-              Status: <span className="font-semibold">{project.autoDeployEnabled ? 'Enabled' : 'Disabled'}</span>
+              Status:{' '}
+              <span className="font-semibold text-[var(--dp-text)]">
+                {project.autoDeployEnabled ? 'Enabled' : 'Disabled'}
+              </span>
             </p>
             {webhookInfo?.webhookSecret && (
-              <div className="rounded-lg bg-slate-100 p-2 font-mono text-[11px] break-all">
+              <div className="rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-2.5 font-mono text-[11px] break-all text-[var(--dp-text)]">
                 <div>URL: {webhookInfo.webhookUrl}</div>
                 <div>Secret (save now): {webhookInfo.webhookSecret}</div>
               </div>
@@ -640,10 +893,10 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
 
         <Card>
           <CardHeader>
-            <h3 className="text-sm font-semibold text-slate-900">Project Danger Zone</h3>
+            <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Project Danger Zone</h3>
           </CardHeader>
-          <CardContent className="flex items-center justify-between">
-            <div className="text-xs text-slate-500">
+          <CardContent className="flex items-center justify-between gap-3">
+            <div className="text-xs text-[var(--dp-text-muted)]">
               {database ? `Attached DB: ${database.name} (${database.status})` : 'No managed database attached.'}
             </div>
             <Button size="sm" variant="danger" onClick={deleteProject}>
@@ -659,7 +912,7 @@ function ProjectDetailContent({ projectId }: { projectId: string }) {
 export default function ProjectDetailPage() {
   const params = useParams<{ id: string }>();
   return (
-    <DashboardShell title="Project Details" subtitle="Deployments, logs, secrets, and container lifecycle">
+    <DashboardShell title="Project Details" subtitle="Services, full-stack connectivity, logs, and deployments">
       {() => <ProjectDetailContent projectId={params.id} />}
     </DashboardShell>
   );

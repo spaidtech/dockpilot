@@ -21,6 +21,31 @@ function normalizeWorkdir(subDir: string | null | undefined): string {
   return subDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
+const SAFE_BUILD_ARG_KEY = /^[A-Z_][A-Z0-9_]{0,127}$/;
+
+function buildArgInstructions(keys?: string[]): string[] {
+  if (!keys || keys.length === 0) return [];
+  const lines: string[] = [];
+  for (const key of keys) {
+    if (!SAFE_BUILD_ARG_KEY.test(key)) continue;
+    lines.push(`ARG ${key}`);
+    lines.push(`ENV ${key}=$${key}`);
+  }
+  return lines;
+}
+
+const NGINX_RUNTIME_ENV_SCRIPT = `#!/bin/sh
+set -e
+API_VAL="\${DOCKPILOT_PUBLIC_API_URL:-\${VITE_API_URL:-\${API_URL:-}}}"
+ESCAPED="$(printf '%s' "$API_VAL" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')"
+cat <<EOF >/usr/share/nginx/html/dockpilot-config.js
+window.__DOCKPILOT_CONFIG__ = { API_URL: "\${ESCAPED}" };
+EOF
+cat <<EOF >/usr/share/nginx/html/dockpilot-env.json
+{"API_URL":"\${ESCAPED}"}
+EOF
+`;
+
 export function generateNginxConf(backendProxyHostPort?: { host: string; port: number } | null): string {
   const apiBlock = backendProxyHostPort
     ? `
@@ -62,6 +87,7 @@ export function generateDockerfile(opts: {
   port: number;
   packageManager?: string;
   backendProxy?: { host: string; port: number } | null;
+  buildArgKeys?: string[];
 }): GeneratedBuildSpec {
   const profile = SUPPORTED_FRAMEWORKS[opts.frameworkId];
   if (!profile) {
@@ -73,14 +99,19 @@ export function generateDockerfile(opts: {
   const buildCmd = sanitizeCommand(opts.buildCommand ?? profile.defaultBuildCommand);
   const startCmd = sanitizeCommand(opts.startCommand ?? profile.defaultStartCommand);
   const outputDir = normalizeWorkdir(opts.outputDirectory ?? profile.defaultOutputDir ?? 'dist');
+  const buildArgLines = buildArgInstructions(opts.buildArgKeys);
 
   if (profile.runtime === 'nginx-static') {
     const nginxConf = generateNginxConf(opts.backendProxy);
+    const runtimeScriptB64 = Buffer.from(NGINX_RUNTIME_ENV_SCRIPT, 'utf8').toString('base64');
+    const entrypointSetup = `RUN printf '%s' '${runtimeScriptB64}' | base64 -d > /docker-entrypoint.d/99-dockpilot-env.sh && chmod +x /docker-entrypoint.d/99-dockpilot-env.sh`;
+
     if (opts.frameworkId === 'static-html' && !buildCmd) {
       const dockerfile = [
         'FROM nginx:1.27-alpine',
         'COPY .dockpilot-nginx.conf /etc/nginx/conf.d/default.conf',
         `COPY ${copyPrefix}/${outputDir === '.' ? '' : outputDir} /usr/share/nginx/html`.replace(/\/+/g, '/'),
+        entrypointSetup,
         'EXPOSE 80',
         'CMD ["nginx", "-g", "daemon off;"]',
         '',
@@ -100,11 +131,13 @@ export function generateDockerfile(opts: {
       'WORKDIR /app',
       `COPY ${copyPrefix} .`,
       pmInstall,
+      ...buildArgLines,
       buildCmd ? `RUN ${buildCmd}` : 'RUN npm run build',
       '',
       'FROM nginx:1.27-alpine',
       'COPY .dockpilot-nginx.conf /etc/nginx/conf.d/default.conf',
       `COPY --from=builder /app/${outputDir === '.' ? '' : outputDir} /usr/share/nginx/html`.replace(/\/+/g, '/'),
+      entrypointSetup,
       'EXPOSE 80',
       'CMD ["nginx", "-g", "daemon off;"]',
       '',
@@ -127,6 +160,7 @@ export function generateDockerfile(opts: {
       pmInstall,
     ];
     if (buildCmd) {
+      lines.push(...buildArgLines);
       lines.push(`RUN ${buildCmd}`);
     }
     lines.push(

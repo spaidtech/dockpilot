@@ -39,6 +39,7 @@ import {
 import type { AuthGuards } from '../middleware/authz.js';
 import type { AppConfig } from '../config.js';
 import type { DeploymentRunner, InfraAdapter } from '../services/deployment-runner.js';
+import { resolveServiceConnectivity, summarizeProjectConnectivity } from '../services/connectivity.js';
 
 export function registerProjectRoutes(
   app: FastifyInstance,
@@ -253,7 +254,9 @@ export function registerProjectRoutes(
         }
 
         if (isSplitOrMonorepoBackend) {
-          const suggestedOrigins = (data.domains ?? []).map((h) => `https://${h}`);
+          const suggestedOrigins = Array.from(
+            new Set((data.domains ?? []).flatMap((h) => [`https://${h}`, `http://${h}`])),
+          );
           const [backendSvc] = await tx
             .insert(projectServices)
             .values({
@@ -942,6 +945,151 @@ export function registerProjectRoutes(
         webhookUrl: `${config.apiPublicUrl}/api/webhooks/github/${id}`,
         webhookSecret: rawSecret,
       };
+    },
+  );
+
+  // List recent deployments across all authorized projects
+  app.get(
+    '/api/deployments',
+    { preHandler: [guards.requireAuth, guards.requirePermission('project:read')] },
+    async (req) => {
+      const user = req.authUser!;
+      let visibleProjects: Array<typeof projects.$inferSelect> = [];
+
+      if (user.role === 'instance_owner' || user.role === 'company_admin') {
+        visibleProjects = user.companyId
+          ? await db.select().from(projects).where(eq(projects.companyId, user.companyId))
+          : await db.select().from(projects);
+      } else {
+        const deptRows = await db
+          .select({ departmentId: departmentMembers.departmentId })
+          .from(departmentMembers)
+          .where(eq(departmentMembers.userId, user.id));
+        const projRows = await db
+          .select({ projectId: projectMembers.projectId })
+          .from(projectMembers)
+          .where(eq(projectMembers.userId, user.id));
+        const deptIds = deptRows.map((d) => d.departmentId);
+        const byDept = deptIds.length
+          ? await db.select().from(projects).where(inArray(projects.departmentId, deptIds))
+          : [];
+        const byProj = projRows.length
+          ? await db.select().from(projects).where(inArray(projects.id, projRows.map((p) => p.projectId)))
+          : [];
+        const map = new Map<string, typeof projects.$inferSelect>();
+        for (const p of [...byDept, ...byProj]) map.set(p.id, p);
+        visibleProjects = Array.from(map.values());
+      }
+
+      if (visibleProjects.length === 0) return { deployments: [] };
+      const projectIds = visibleProjects.map((p) => p.id);
+      const projMap = new Map(visibleProjects.map((p) => [p.id, p]));
+
+      const allServices = await db
+        .select()
+        .from(projectServices)
+        .where(inArray(projectServices.projectId, projectIds));
+      const svcMap = new Map(allServices.map((s) => [s.id, s]));
+
+      const rows = await db
+        .select()
+        .from(deployments)
+        .where(inArray(deployments.projectId, projectIds))
+        .orderBy(desc(deployments.startedAt))
+        .limit(100);
+
+      return {
+        deployments: rows.map((d) => ({
+          id: d.id,
+          projectId: d.projectId,
+          projectName: projMap.get(d.projectId)?.name ?? 'Unknown',
+          serviceId: d.serviceId,
+          serviceName: d.serviceId ? svcMap.get(d.serviceId)?.name ?? null : null,
+          serviceType: d.serviceId ? svcMap.get(d.serviceId)?.serviceType ?? null : null,
+          triggerSource: d.triggerSource,
+          branch: d.branch,
+          commitSha: d.commitSha,
+          status: d.status,
+          currentStep: d.currentStep,
+          imageRef: d.imageRef,
+          errorMessage: d.errorMessage,
+          startedAt: d.startedAt,
+          completedAt: d.completedAt,
+        })),
+      };
+    },
+  );
+
+  // Full-stack project connectivity topology (Frontend <-> Backend <-> Database + CORS)
+  app.get(
+    '/api/projects/:id/connectivity',
+    { preHandler: [guards.requireAuth, guards.requirePermission('project:read')] },
+    async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const access = await guards.canAccessProject(req.authUser!, id);
+      if (!access.allowed || !access.project) {
+        return reply.code(403).send({ error: 'Forbidden or project not found' });
+      }
+      return summarizeProjectConnectivity(db, access.project);
+    },
+  );
+
+  // Sync frontend -> backend dependencies, backend CORS origins, and optionally redeploy project
+  app.post(
+    '/api/projects/:id/connectivity/sync',
+    { preHandler: [guards.requireAuth, guards.requirePermission('project:update')] },
+    async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const access = await guards.canAccessProject(req.authUser!, id);
+      if (!access.allowed || !access.project) {
+        return reply.code(403).send({ error: 'Forbidden or project not found' });
+      }
+
+      const body = (req.body as { redeploy?: boolean }) || {};
+      const svcs = await db.select().from(projectServices).where(eq(projectServices.projectId, id));
+
+      for (const svc of svcs) {
+        const resolved = await resolveServiceConnectivity(db, id, svc);
+        if (svc.serviceType === 'backend' && resolved.effectiveCorsConfig) {
+          await db
+            .update(projectServices)
+            .set({ corsConfig: resolved.effectiveCorsConfig, updatedAt: new Date() })
+            .where(eq(projectServices.id, svc.id));
+        } else if (
+          (svc.serviceType === 'frontend' || svc.serviceType === 'static' || svc.serviceType === 'admin') &&
+          resolved.linkedBackend
+        ) {
+          const existingDeps = await db
+            .select()
+            .from(serviceDependencies)
+            .where(
+              and(
+                eq(serviceDependencies.serviceId, svc.id),
+                eq(serviceDependencies.dependsOnServiceId, resolved.linkedBackend.id),
+              ),
+            );
+          if (existingDeps.length === 0) {
+            await db.insert(serviceDependencies).values({
+              projectId: id,
+              serviceId: svc.id,
+              dependsOnServiceId: resolved.linkedBackend.id,
+            });
+          }
+        }
+      }
+
+      let triggeredDeployments: Array<{ id: string }> = [];
+      if (body.redeploy) {
+        const res = await runner.deployProjectServices({
+          projectId: id,
+          triggeredByUserId: req.authUser!.id,
+          triggerSource: 'manual',
+        });
+        triggeredDeployments = res.deployments.map((d) => ({ id: d.id }));
+      }
+
+      const summary = await summarizeProjectConnectivity(db, access.project);
+      return { synced: true, triggeredDeployments, connectivity: summary };
     },
   );
 }

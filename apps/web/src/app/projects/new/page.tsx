@@ -283,9 +283,9 @@ function NewProjectWizard() {
   ];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-3xl space-y-5">
       {/* Progress bar */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--dp-border)] bg-[var(--dp-surface)] px-4 py-3">
         {steps.map((label, idx) => {
           const num = idx + 1;
           const active = step === num;
@@ -294,17 +294,22 @@ function NewProjectWizard() {
             <div key={label} className="flex items-center gap-2 text-xs">
               <div
                 className={cn(
-                  'flex h-6 w-6 items-center justify-center rounded-full font-semibold',
+                  'flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold',
                   done
-                    ? 'bg-emerald-600 text-white'
+                    ? 'bg-[var(--dp-success)] text-white'
                     : active
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-500',
+                      ? 'bg-[var(--dp-accent)] text-white'
+                      : 'bg-[var(--dp-bg-elevated)] text-[var(--dp-text-muted)] border border-[var(--dp-border)]',
                 )}
               >
                 {done ? <Check className="h-3.5 w-3.5" /> : num}
               </div>
-              <span className={cn('hidden sm:inline', active ? 'font-semibold text-slate-900' : 'text-slate-500')}>
+              <span
+                className={cn(
+                  'hidden sm:inline',
+                  active ? 'font-semibold text-[var(--dp-text)]' : 'text-[var(--dp-text-muted)]',
+                )}
+              >
                 {label}
               </span>
             </div>
@@ -313,14 +318,16 @@ function NewProjectWizard() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>
+        <div className="rounded-md border border-[rgba(224,91,100,0.3)] bg-[var(--dp-error-soft)] px-4 py-3 text-xs text-[var(--dp-error)]">
+          {error}
+        </div>
       )}
 
       {/* Step 1: Choose hosting type */}
       {step === 1 && (
         <Card>
           <CardHeader>
-            <h2 className="text-sm font-semibold text-slate-900">1. What would you like to host?</h2>
+            <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">1. What would you like to host?</h2>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -363,28 +370,32 @@ function NewProjectWizard() {
                       }
                     }}
                     className={cn(
-                      'flex flex-col items-start rounded-xl border p-4 text-left transition-colors cursor-pointer',
-                      selected ? 'border-slate-900 bg-slate-50' : 'border-slate-200 hover:border-slate-300',
+                      'flex cursor-pointer flex-col items-start rounded-md border p-4 text-left transition-colors',
+                      selected
+                        ? 'border-[var(--dp-accent)] bg-[var(--dp-accent-soft)]'
+                        : 'border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] hover:border-[var(--dp-text-muted)]',
                     )}
                   >
-                    <Icon className="mb-3 h-5 w-5 text-slate-800" />
-                    <div className="text-sm font-semibold text-slate-900">{opt.title}</div>
-                    <p className="mt-1 text-xs text-slate-500">{opt.desc}</p>
+                    <Icon className="mb-3 h-5 w-5 text-[var(--dp-accent)]" />
+                    <div className="text-[13px] font-semibold text-[var(--dp-text)]">{opt.title}</div>
+                    <p className="mt-1 text-xs text-[var(--dp-text-muted)]">{opt.desc}</p>
                   </button>
                 );
               })}
             </div>
 
             {hostingType === 'fullstack' && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <div className="mb-2 text-xs font-medium text-slate-700">Repository structure</div>
-                <div className="flex gap-3">
+              <div className="rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3">
+                <div className="mb-2 text-xs font-medium text-[var(--dp-text-secondary)]">Repository structure</div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => setRepoMode('single')}
                     className={cn(
-                      'rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer',
-                      repoMode === 'single' ? 'border-slate-900 bg-white text-slate-900' : 'border-slate-200 text-slate-600',
+                      'cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium',
+                      repoMode === 'single'
+                        ? 'border-[var(--dp-accent)] bg-[var(--dp-surface)] text-[var(--dp-text)]'
+                        : 'border-[var(--dp-border)] text-[var(--dp-text-muted)]',
                     )}
                   >
                     Single repository (monorepo or Next.js)
@@ -393,11 +404,13 @@ function NewProjectWizard() {
                     type="button"
                     onClick={() => setRepoMode('split')}
                     className={cn(
-                      'rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer',
-                      repoMode === 'split' ? 'border-slate-900 bg-white text-slate-900' : 'border-slate-200 text-slate-600',
+                      'cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium',
+                      repoMode === 'split'
+                        ? 'border-[var(--dp-accent)] bg-[var(--dp-surface)] text-[var(--dp-text)]'
+                        : 'border-[var(--dp-border)] text-[var(--dp-text-muted)]',
                     )}
                   >
-                    Separate frontend & backend repos
+                    Separate frontend &amp; backend repos
                   </button>
                 </div>
               </div>
@@ -414,9 +427,9 @@ function NewProjectWizard() {
       {step === 2 && (
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">2. Select Repository</h2>
+            <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">2. Select Repository</h2>
             {ghStatus?.connected ? (
-              <span className="text-xs text-emerald-700">Connected as @{ghStatus.connection?.githubLogin}</span>
+              <span className="text-xs text-[var(--dp-success)]">Connected as @{ghStatus.connection?.githubLogin}</span>
             ) : (
               <Button size="sm" variant="outline" onClick={connectGitHub}>
                 <Github className="h-3.5 w-3.5" />
@@ -428,7 +441,7 @@ function NewProjectWizard() {
             {ghStatus?.connected && (
               <div className="space-y-2">
                 <div className="relative">
-                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-[var(--dp-text-muted)]" />
                   <Input
                     className="pl-9"
                     placeholder="Search your GitHub repositories…"
@@ -439,9 +452,9 @@ function NewProjectWizard() {
                     }}
                   />
                 </div>
-                <div className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                <div className="max-h-48 divide-y divide-[var(--dp-border-subtle)] overflow-y-auto rounded-md border border-[var(--dp-border)]">
                   {repos.length === 0 ? (
-                    <div className="p-4 text-center text-xs text-slate-500">No repositories matched.</div>
+                    <div className="p-4 text-center text-xs text-[var(--dp-text-muted)]">No repositories matched.</div>
                   ) : (
                     repos.map((r) => (
                       <button
@@ -449,15 +462,15 @@ function NewProjectWizard() {
                         type="button"
                         onClick={() => void selectGitHubRepo(r)}
                         className={cn(
-                          'flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-slate-50 cursor-pointer',
-                          repositoryUrl === r.cloneUrl && 'bg-slate-100',
+                          'flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-xs hover:bg-[var(--dp-bg-elevated)]',
+                          repositoryUrl === r.cloneUrl && 'bg-[var(--dp-accent-soft)]',
                         )}
                       >
                         <div>
-                          <div className="font-medium text-slate-900">{r.fullName}</div>
-                          {r.description && <div className="truncate text-slate-500">{r.description}</div>}
+                          <div className="font-medium text-[var(--dp-text)]">{r.fullName}</div>
+                          {r.description && <div className="truncate text-[var(--dp-text-muted)]">{r.description}</div>}
                         </div>
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600">
+                        <span className="rounded border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--dp-text-secondary)]">
                           {r.private ? 'Private' : 'Public'}
                         </span>
                       </button>
@@ -469,7 +482,9 @@ function NewProjectWizard() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">Repository HTTPS URL</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
+                  Repository HTTPS URL
+                </label>
                 <Input
                   value={repositoryUrl}
                   onChange={(e) => setRepositoryUrl(e.target.value)}
@@ -477,7 +492,7 @@ function NewProjectWizard() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Branch</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Branch</label>
                 {branches.length > 0 ? (
                   <Select value={branch} onChange={(e) => setBranch(e.target.value)}>
                     {branches.map((b) => (
@@ -493,9 +508,11 @@ function NewProjectWizard() {
             </div>
 
             {hostingType === 'fullstack' && repoMode === 'split' && (
-              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3 sm:grid-cols-3">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Backend Repository HTTPS URL</label>
+                  <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
+                    Backend Repository HTTPS URL
+                  </label>
                   <Input
                     value={backendRepositoryUrl}
                     onChange={(e) => setBackendRepositoryUrl(e.target.value)}
@@ -503,7 +520,9 @@ function NewProjectWizard() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Backend Branch</label>
+                  <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
+                    Backend Branch
+                  </label>
                   <Input value={backendBranch} onChange={(e) => setBackendBranch(e.target.value)} />
                 </div>
               </div>
@@ -536,21 +555,23 @@ function NewProjectWizard() {
       {step === 3 && (
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Sparkles className="h-4 w-4" /> 3. Repository Analysis
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Sparkles className="h-4 w-4 text-[var(--dp-accent)]" /> 3. Repository Analysis
             </h2>
           </CardHeader>
           <CardContent className="space-y-4">
             {analyzing ? (
-              <div className="py-8 text-center text-sm text-slate-500">Inspecting manifests and dependencies…</div>
+              <div className="py-8 text-center text-xs text-[var(--dp-text-muted)]">
+                Inspecting manifests and dependencies…
+              </div>
             ) : analysis ? (
               <div className="space-y-4">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
-                  <div className="font-semibold text-slate-900">
+                <div className="rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-4 text-xs">
+                  <div className="font-semibold text-[var(--dp-text)]">
                     Detected: {analysis.primary.frameworkName}
                     {analysis.backend ? ` + ${analysis.backend.frameworkName}` : ''}
                   </div>
-                  <ul className="mt-2 list-disc pl-5 text-xs text-slate-600">
+                  <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[var(--dp-text-secondary)]">
                     {analysis.reasons.map((r) => (
                       <li key={r}>{r}</li>
                     ))}
@@ -559,7 +580,7 @@ function NewProjectWizard() {
                 </div>
 
                 {analysis.warnings.length > 0 && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  <div className="rounded-md border border-[rgba(229,168,75,0.3)] bg-[var(--dp-warning-soft)] p-3 text-xs text-[var(--dp-warning)]">
                     <div className="flex items-center gap-1.5 font-semibold">
                       <AlertTriangle className="h-4 w-4" /> Please review before deploying
                     </div>
@@ -572,7 +593,7 @@ function NewProjectWizard() {
                 )}
 
                 {analysis.needsUserConfirmation && (
-                  <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <label className="flex items-center gap-2 text-xs text-[var(--dp-text-secondary)]">
                     <input
                       type="checkbox"
                       checked={confirmedUncertain}
@@ -583,7 +604,7 @@ function NewProjectWizard() {
                 )}
               </div>
             ) : (
-              <div className="text-xs text-slate-600">
+              <div className="text-xs text-[var(--dp-text-muted)]">
                 Automatic remote inspection was skipped or unavailable. You can verify settings manually in the next step.
               </div>
             )}
@@ -607,20 +628,20 @@ function NewProjectWizard() {
       {step === 4 && (
         <Card>
           <CardHeader>
-            <h2 className="text-sm font-semibold text-slate-900">4. Configure Project</h2>
+            <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">4. Configure Project</h2>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Project Name</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Project Name</label>
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">URL Slug</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">URL Slug</label>
                 <Input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Department</label>
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Department</label>
                 <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
                   {departments.map((d) => (
                     <option key={d.id} value={d.id}>
@@ -633,7 +654,7 @@ function NewProjectWizard() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
                   {hostingType === 'fullstack' ? 'Frontend Domain (user-provided, optional)' : 'Application Domain (user-provided, optional)'}
                 </label>
                 <Input
@@ -644,7 +665,7 @@ function NewProjectWizard() {
               </div>
               {hostingType === 'fullstack' && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
                     Backend API Domain (optional)
                   </label>
                   <Input
@@ -656,11 +677,17 @@ function NewProjectWizard() {
               )}
             </div>
 
+            {hostingType === 'fullstack' && (
+              <div className="rounded-md border border-[rgba(91,141,239,0.28)] bg-[var(--dp-accent-soft)] px-3 py-2 text-[11px] text-[var(--dp-text-secondary)]">
+                DockPilot automatically pairs your frontend and backend services, injects <span className="font-mono text-[var(--dp-text)]">VITE_API_URL</span> / <span className="font-mono text-[var(--dp-text)]">NEXT_PUBLIC_API_URL</span> / runtime <span className="font-mono text-[var(--dp-text)]">/dockpilot-config.js</span>, enables internal <span className="font-mono text-[var(--dp-text)]">/api</span> proxying, and configures backend CORS origins.
+              </div>
+            )}
+
             {hostingType !== 'custom' ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">
                       {hostingType === 'fullstack' ? 'Primary / Frontend Framework' : 'Framework'}
                     </label>
                     <Select value={framework} onChange={(e) => setFramework(e.target.value)}>
@@ -672,7 +699,7 @@ function NewProjectWizard() {
                     </Select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Internal Port</label>
+                    <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Internal Port</label>
                     <Input
                       type="number"
                       value={internalPort}
@@ -683,28 +710,28 @@ function NewProjectWizard() {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Build Command</label>
+                    <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Build Command</label>
                     <Input value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} />
                   </div>
                   {hostingType === 'static' ? (
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">Output Directory</label>
+                      <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Output Directory</label>
                       <Input value={outputDirectory} onChange={(e) => setOutputDirectory(e.target.value)} />
                     </div>
                   ) : (
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">Start Command</label>
+                      <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Start Command</label>
                       <Input value={startCommand} onChange={(e) => setStartCommand(e.target.value)} />
                     </div>
                   )}
                 </div>
 
                 {hostingType === 'fullstack' && (
-                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <div className="text-xs font-semibold text-slate-800">Full-Stack Backend Settings</div>
+                  <div className="space-y-3 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3">
+                    <div className="text-xs font-semibold text-[var(--dp-text)]">Full-Stack Backend Settings</div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Backend Framework</label>
+                        <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Backend Framework</label>
                         <Select value={backendFramework} onChange={(e) => setBackendFramework(e.target.value)}>
                           {Object.values(SUPPORTED_FRAMEWORKS)
                             .filter((f) => f.category === 'backend')
@@ -718,11 +745,11 @@ function NewProjectWizard() {
                       {repoMode === 'single' && (
                         <>
                           <div>
-                            <label className="mb-1 block text-xs font-medium text-slate-700">Frontend Directory</label>
+                            <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Frontend Directory</label>
                             <Input value={frontendDirectory} onChange={(e) => setFrontendDirectory(e.target.value)} />
                           </div>
                           <div>
-                            <label className="mb-1 block text-xs font-medium text-slate-700">Backend Directory</label>
+                            <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Backend Directory</label>
                             <Input value={backendDirectory} onChange={(e) => setBackendDirectory(e.target.value)} />
                           </div>
                         </>
@@ -730,15 +757,15 @@ function NewProjectWizard() {
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Backend Build</label>
+                        <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Backend Build</label>
                         <Input value={backendBuildCommand} onChange={(e) => setBackendBuildCommand(e.target.value)} />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Backend Start</label>
+                        <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Backend Start</label>
                         <Input value={backendStartCommand} onChange={(e) => setBackendStartCommand(e.target.value)} />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-700">Backend Port</label>
+                        <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Backend Port</label>
                         <Input
                           type="number"
                           value={backendPort}
@@ -752,11 +779,11 @@ function NewProjectWizard() {
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Dockerfile Path</label>
+                  <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Dockerfile Path</label>
                   <Input value={dockerfilePath} onChange={(e) => setDockerfilePath(e.target.value)} />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Container Port</label>
+                  <label className="mb-1 block text-xs font-medium text-[var(--dp-text-secondary)]">Container Port</label>
                   <Input
                     type="number"
                     value={internalPort}
@@ -767,11 +794,11 @@ function NewProjectWizard() {
             )}
 
             {/* Environment Variables */}
-            <div className="space-y-2 border-t border-slate-100 pt-3">
+            <div className="space-y-2 border-t border-[var(--dp-border-subtle)] pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">Environment Variables (encrypted at rest)</span>
+                <span className="text-xs font-semibold text-[var(--dp-text)]">Environment Variables (encrypted at rest)</span>
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="outline"
                   onClick={() => setEnvVars([...envVars, { key: '', value: '', isSecret: true }])}
                 >
@@ -829,8 +856,8 @@ function NewProjectWizard() {
       {step === 5 && (
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Database className="h-4 w-4" /> 5. Database Selection
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Database className="h-4 w-4 text-[var(--dp-accent)]" /> 5. Database Selection
             </h2>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -839,12 +866,14 @@ function NewProjectWizard() {
                 type="button"
                 onClick={() => setDatabaseOption('none')}
                 className={cn(
-                  'rounded-xl border p-4 text-left cursor-pointer',
-                  databaseOption === 'none' ? 'border-slate-900 bg-slate-50' : 'border-slate-200',
+                  'cursor-pointer rounded-md border p-4 text-left',
+                  databaseOption === 'none'
+                    ? 'border-[var(--dp-accent)] bg-[var(--dp-accent-soft)]'
+                    : 'border-[var(--dp-border)] bg-[var(--dp-bg-elevated)]',
                 )}
               >
-                <div className="text-sm font-semibold text-slate-900">No Database</div>
-                <p className="mt-1 text-xs text-slate-500">
+                <div className="text-[13px] font-semibold text-[var(--dp-text)]">No Database</div>
+                <p className="mt-1 text-xs text-[var(--dp-text-muted)]">
                   Best for static websites or apps using an external database connection string.
                 </p>
               </button>
@@ -853,31 +882,34 @@ function NewProjectWizard() {
                 type="button"
                 onClick={() => setDatabaseOption('postgresql')}
                 className={cn(
-                  'rounded-xl border p-4 text-left cursor-pointer',
-                  databaseOption === 'postgresql' ? 'border-slate-900 bg-slate-50' : 'border-slate-200',
+                  'cursor-pointer rounded-md border p-4 text-left',
+                  databaseOption === 'postgresql'
+                    ? 'border-[var(--dp-accent)] bg-[var(--dp-accent-soft)]'
+                    : 'border-[var(--dp-border)] bg-[var(--dp-bg-elevated)]',
                 )}
               >
-                <div className="text-sm font-semibold text-slate-900">Managed PostgreSQL</div>
-                <p className="mt-1 text-xs text-slate-500">
+                <div className="text-[13px] font-semibold text-[var(--dp-text)]">Managed PostgreSQL</div>
+                <p className="mt-1 text-xs text-[var(--dp-text-muted)]">
                   Provisions an isolated PostgreSQL 16 service with persistent storage and injects DATABASE_URL automatically.
                 </p>
               </button>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700">
+            <label className="flex items-center gap-2 text-xs text-[var(--dp-text-secondary)]">
               <input
                 type="checkbox"
                 checked={autoDeployEnabled}
                 onChange={(e) => setAutoDeployEnabled(e.target.checked)}
               />
-              Enable GitHub webhook automatic redeployment on push to <span className="font-mono">{branch}</span>
+              Enable GitHub webhook automatic redeployment on push to{' '}
+              <span className="font-mono text-[var(--dp-text)]">{branch}</span>
             </label>
 
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep(4)}>
                 Back
               </Button>
-              <Button onClick={() => setStep(6)}>Review & Deploy</Button>
+              <Button onClick={() => setStep(6)}>Review &amp; Deploy</Button>
             </div>
           </CardContent>
         </Card>
@@ -887,30 +919,42 @@ function NewProjectWizard() {
       {step === 6 && (
         <Card>
           <CardHeader>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Rocket className="h-4 w-4" /> 6. Ready to Deploy
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dp-text)]">
+              <Rocket className="h-4 w-4 text-[var(--dp-accent)]" /> 6. Ready to Deploy
             </h2>
           </CardHeader>
           <CardContent className="space-y-4">
-            <dl className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs">
+            <dl className="grid grid-cols-2 gap-3 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-4 text-xs">
               <div>
-                <dt className="text-slate-500">Project</dt>
-                <dd className="font-semibold text-slate-900">{name} ({slug})</dd>
+                <dt className="text-[var(--dp-text-muted)]">Project</dt>
+                <dd className="font-semibold text-[var(--dp-text)]">{name} ({slug})</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Hosting Type</dt>
-                <dd className="font-semibold capitalize text-slate-900">{hostingType}</dd>
+                <dt className="text-[var(--dp-text-muted)]">Hosting Type</dt>
+                <dd className="font-semibold capitalize text-[var(--dp-text)]">{hostingType}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Repository & Branch</dt>
-                <dd className="truncate font-mono text-slate-900">{branch}</dd>
+                <dt className="text-[var(--dp-text-muted)]">Repository &amp; Branch</dt>
+                <dd className="truncate font-mono text-[var(--dp-text)]">{branch}</dd>
               </div>
               <div>
-                <dt className="text-slate-500">Database</dt>
-                <dd className="font-semibold text-slate-900">
+                <dt className="text-[var(--dp-text-muted)]">Database</dt>
+                <dd className="font-semibold text-[var(--dp-text)]">
                   {databaseOption === 'postgresql' ? 'Managed PostgreSQL 16' : 'None'}
                 </dd>
               </div>
+              {primaryDomain && (
+                <div>
+                  <dt className="text-[var(--dp-text-muted)]">Frontend Domain</dt>
+                  <dd className="font-mono text-[var(--dp-text)]">{primaryDomain}</dd>
+                </div>
+              )}
+              {hostingType === 'fullstack' && backendDomain && (
+                <div>
+                  <dt className="text-[var(--dp-text-muted)]">Backend API Domain</dt>
+                  <dd className="font-mono text-[var(--dp-text)]">{backendDomain}</dd>
+                </div>
+              )}
             </dl>
 
             <div className="flex justify-between">

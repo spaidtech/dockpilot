@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Database, Eye, KeyRound, Play, Square, RefreshCw, Archive, RotateCcw, Trash2 } from 'lucide-react';
 import { DashboardShell } from '@/components/shell';
-import { Button, Card, CardContent, CardHeader, Input, StatusBadge } from '@/components/ui';
+import { AlertBanner, Button, Card, CardContent, CardHeader, Input, StatusBadge } from '@/components/ui';
 import { apiFetch, formatBytes } from '@/lib/api';
 
 interface DbItem {
@@ -165,7 +165,7 @@ function DatabasesContent() {
   if (dbs.length === 0) {
     return (
       <Card>
-        <CardContent className="py-12 text-center text-sm text-slate-500">
+        <CardContent className="py-12 text-center text-xs text-[var(--dp-text-muted)]">
           No managed PostgreSQL databases yet. Enable PostgreSQL when creating a project to provision one automatically.
         </CardContent>
       </Card>
@@ -173,80 +173,78 @@ function DatabasesContent() {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <Card className="lg:col-span-1">
         <CardHeader>
-          <h2 className="text-sm font-semibold text-slate-900">PostgreSQL Instances</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--dp-text)]">PostgreSQL Instances</h2>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="divide-y divide-slate-100">
-            {dbs.map((db) => (
-              <button
-                key={db.id}
-                type="button"
-                onClick={() => setSelectedId(db.id)}
-                className={`flex w-full items-center justify-between px-4 py-3 text-left text-xs cursor-pointer ${
-                  selectedId === db.id ? 'bg-slate-100' : 'hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-slate-500" />
-                  <div>
-                    <div className="font-semibold text-slate-900">{db.name}</div>
-                    <div className="text-slate-500">PostgreSQL {db.version}</div>
+        <div className="divide-y divide-[var(--dp-border-subtle)]">
+          {dbs.map((db) => (
+            <button
+              key={db.id}
+              type="button"
+              onClick={() => setSelectedId(db.id)}
+              className={`flex w-full cursor-pointer items-center justify-between px-4 py-3 text-left text-xs transition-colors ${
+                selectedId === db.id ? 'bg-[var(--dp-accent-soft)]' : 'hover:bg-[var(--dp-bg-elevated)]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <Database className="h-4 w-4 text-[var(--dp-accent)]" />
+                <div>
+                  <div className="font-semibold text-[var(--dp-text)]">{db.name}</div>
+                  <div className="text-[11px] text-[var(--dp-text-muted)]">
+                    PostgreSQL {db.version} · {formatBytes(db.storageBytes)}
                   </div>
                 </div>
-                <StatusBadge status={db.status} />
-              </button>
-            ))}
-          </div>
-        </CardContent>
+              </div>
+              <StatusBadge status={db.status} />
+            </button>
+          ))}
+        </div>
       </Card>
 
       {detail && (
-        <div className="space-y-6 lg:col-span-2">
-          {message && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
-              {message}
-            </div>
-          )}
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">{error}</div>
-          )}
+        <div className="space-y-4 lg:col-span-2">
+          {message && <AlertBanner variant="success">{message}</AlertBanner>}
+          {error && <AlertBanner variant="error">{error}</AlertBanner>}
 
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">{detail.database.name}</h3>
-                <p className="text-xs text-slate-500">Internal network only · Port {detail.database.port}</p>
+                <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">{detail.database.name}</h3>
+                <p className="text-[11px] text-[var(--dp-text-muted)]">
+                  Internal network only · Host alias <span className="font-mono">{detail.database.hostAlias}</span> · Port {detail.database.port}
+                </p>
               </div>
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => runAction('start')}>
+              <div className="flex gap-1.5">
+                <Button size="xs" variant="outline" onClick={() => runAction('start')}>
                   <Play className="h-3.5 w-3.5" /> Start
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => runAction('stop')}>
+                <Button size="xs" variant="outline" onClick={() => runAction('stop')}>
                   <Square className="h-3.5 w-3.5" /> Stop
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => runAction('restart')}>
+                <Button size="xs" variant="outline" onClick={() => runAction('restart')}>
                   <RefreshCw className="h-3.5 w-3.5" /> Restart
                 </Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
-              <div className="flex items-center justify-between rounded-lg bg-slate-100 p-3 font-mono">
-                <span className="truncate">{revealedUrl ?? detail.database.maskedConnectionUrl}</span>
-                <div className="flex gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--dp-border)] bg-[var(--dp-bg-elevated)] p-3 font-mono text-[11px]">
+                <span className="truncate text-[var(--dp-text)]">
+                  {revealedUrl ?? detail.database.maskedConnectionUrl}
+                </span>
+                <div className="flex gap-1.5">
                   {!revealedUrl && (
-                    <Button size="sm" variant="outline" onClick={revealCreds}>
+                    <Button size="xs" variant="outline" onClick={revealCreds}>
                       <Eye className="h-3.5 w-3.5" /> Reveal
                     </Button>
                   )}
-                  <Button size="sm" variant="outline" onClick={rotateCreds}>
+                  <Button size="xs" variant="outline" onClick={rotateCreds}>
                     <KeyRound className="h-3.5 w-3.5" /> Rotate
                   </Button>
                 </div>
               </div>
-              <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-200">
+              <pre className="max-h-44 overflow-auto rounded-md border border-[var(--dp-border)] bg-[#080A0D] p-3 font-mono text-[11px] text-[#D8E1EC]">
                 {logs || 'No database logs available.'}
               </pre>
             </CardContent>
@@ -254,15 +252,19 @@ function DatabasesContent() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">Backups & Restore</h3>
-              <Button size="sm" onClick={createBackup}>
+              <h3 className="text-[13px] font-semibold text-[var(--dp-text)]">Backups &amp; Restore</h3>
+              <Button size="xs" onClick={createBackup}>
                 <Archive className="h-3.5 w-3.5" /> Create Backup
               </Button>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               <div>
-                <label className="mb-1 block text-slate-600">
-                  Confirmation phrase for restore (type <span className="font-mono font-semibold">RESTORE {detail.database.name}</span>):
+                <label className="mb-1 block text-[var(--dp-text-secondary)]">
+                  Confirmation phrase for restore (type{' '}
+                  <span className="font-mono font-semibold text-[var(--dp-text)]">
+                    RESTORE {detail.database.name}
+                  </span>
+                  ):
                 </label>
                 <Input
                   placeholder={`RESTORE ${detail.database.name}`}
@@ -271,19 +273,19 @@ function DatabasesContent() {
                 />
               </div>
               {detail.backups.length === 0 ? (
-                <p className="text-slate-500">No backups created yet.</p>
+                <p className="text-[var(--dp-text-muted)]">No backups created yet.</p>
               ) : (
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                <div className="divide-y divide-[var(--dp-border-subtle)] rounded-md border border-[var(--dp-border)]">
                   {detail.backups.map((b) => (
                     <div key={b.id} className="flex items-center justify-between px-3 py-2">
-                      <div>
-                        <span className="font-mono">{b.id.slice(0, 8)}</span> · {formatBytes(b.sizeBytes)} ·{' '}
-                        {new Date(b.createdAt).toLocaleString()}
+                      <div className="text-[var(--dp-text-secondary)]">
+                        <span className="font-mono text-[var(--dp-text)]">{b.id.slice(0, 8)}</span> ·{' '}
+                        {formatBytes(b.sizeBytes)} · {new Date(b.createdAt).toLocaleString()}
                       </div>
                       <div className="flex items-center gap-2">
                         <StatusBadge status={b.status} />
                         {b.status === 'completed' && (
-                          <Button size="sm" variant="outline" onClick={() => restoreBackup(b.id)}>
+                          <Button size="xs" variant="outline" onClick={() => restoreBackup(b.id)}>
                             <RotateCcw className="h-3 w-3" /> Restore
                           </Button>
                         )}
@@ -297,18 +299,20 @@ function DatabasesContent() {
 
           <Card>
             <CardHeader>
-              <h3 className="text-sm font-semibold text-red-700">Delete Database</h3>
+              <h3 className="text-[13px] font-semibold text-[var(--dp-error)]">Delete Database</h3>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
-              <p className="text-slate-600">
-                Type <span className="font-mono font-semibold">DELETE {detail.database.name}</span> to remove this database container. Persistent data volumes are preserved unless explicitly checked.
+              <p className="text-[var(--dp-text-secondary)]">
+                Type{' '}
+                <span className="font-mono font-semibold text-[var(--dp-text)]">DELETE {detail.database.name}</span> to
+                remove this database container. Persistent data volumes are preserved unless explicitly checked.
               </p>
               <Input
                 placeholder={`DELETE ${detail.database.name}`}
                 value={deletePhrase}
                 onChange={(e) => setDeletePhrase(e.target.value)}
               />
-              <label className="flex items-center gap-2 text-slate-700">
+              <label className="flex items-center gap-2 text-[var(--dp-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={deleteVolume}

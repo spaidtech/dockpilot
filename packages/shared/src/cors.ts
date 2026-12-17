@@ -54,9 +54,13 @@ export interface CorsGuidance {
 export function buildCorsEnvVars(config: CorsConfig): Record<string, string> {
   if (!config.enabled || !config.injectEnvVars) return {};
   const joined = config.allowedOrigins.join(',');
+  const primary = config.allowedOrigins[0] ?? '';
   return {
     CORS_ORIGIN: joined,
+    CORS_ORIGINS: joined,
+    CORS_ALLOWED_ORIGINS: joined,
     ALLOWED_ORIGINS: joined,
+    ...(primary ? { FRONTEND_URL: primary, CLIENT_URL: primary } : {}),
     CORS_ALLOWED_METHODS: config.allowedMethods.join(','),
     CORS_ALLOWED_HEADERS: config.allowedHeaders.join(','),
     CORS_ALLOW_CREDENTIALS: String(config.allowCredentials),

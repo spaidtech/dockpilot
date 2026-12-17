@@ -1,0 +1,30 @@
+{
+  "name": "dockpilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted application deployment and infrastructure management platform",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @dockpilot/api --filter @dockpilot/web dev",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "tsc -p tests/tsconfig.json && node --test tests/dist/unit/*.test.js tests/dist/integration/*.test.js",
+    "test:docker": "tsc -p tests/tsconfig.json && node scripts/run-docker-tests.mjs",
+    "test:watch": "vitest",
+    "db:generate": "pnpm --filter @dockpilot/db generate",
+    "db:migrate": "pnpm --filter @dockpilot/db migrate"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/node": "^22.15.0",
+    "@types/ws": "^8.18.2",
+    "drizzle-orm": "0.41.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3",
+    "ws": "^8.23.2"
+  }
+}

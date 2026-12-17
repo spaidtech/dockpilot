@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.next/
+out/
+coverage/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+apps/desktop/src-tauri/target/
+.dockpilot-test-tmp/

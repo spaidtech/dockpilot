@@ -1,0 +1,101 @@
+services:
+  dockpilot-db:
+    image: postgres:16-alpine
+    container_name: dockpilot-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dockpilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dockpilot_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-dockpilot}
+    volumes:
+      - ${DOCKPILOT_DATA_DIR:-/var/lib/dockpilot}/postgres:/var/lib/postgresql/data
+    networks:
+      - dockpilot-control
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dockpilot} -d ${POSTGRES_DB:-dockpilot}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  traefik:
+    image: traefik:v3.3
+    container_name: dockpilot-traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /etc/dockpilot/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ${DOCKPILOT_DATA_DIR:-/var/lib/dockpilot}/traefik/dynamic:/etc/traefik/dynamic:ro
+      - ${DOCKPILOT_DATA_DIR:-/var/lib/dockpilot}/traefik/acme:/acme
+    networks:
+      - dockpilot-proxy
+
+  dockpilot-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    container_name: dockpilot-api
+    restart: unless-stopped
+    depends_on:
+      dockpilot-db:
+        condition: service_healthy
+    env_file:
+      - ${DOCKPILOT_ENV_FILE:-/etc/dockpilot/.env}
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DOCKPILOT_DATA_DIR:-/var/lib/dockpilot}:${DOCKPILOT_DATA_DIR:-/var/lib/dockpilot}
+    networks:
+      - dockpilot-control
+      - dockpilot-proxy
+    healthcheck:
+      test: [ "CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"" ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    labels:
+      - "traefik.enable=${DOCKPILOT_PANEL_TRAEFIK_ENABLE:-false}"
+      - "traefik.docker.network=dockpilot-proxy"
+      - "traefik.http.services.dockpilot-api.loadbalancer.server.port=4000"
+      - "traefik.http.routers.dockpilot-api.rule=Host(`${DOCKPILOT_PANEL_DOMAIN:-panel.dockpilot.local}`) && (PathPrefix(`/api`) || PathPrefix(`/ws`))"
+      - "traefik.http.routers.dockpilot-api.entrypoints=websecure"
+      - "traefik.http.routers.dockpilot-api.tls=true"
+      - "traefik.http.routers.dockpilot-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.dockpilot-api.priority=100"
+
+  dockpilot-web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    container_name: dockpilot-web
+    restart: unless-stopped
+    depends_on:
+      dockpilot-api:
+        condition: service_healthy
+    environment:
+      INTERNAL_API_URL: http://dockpilot-api:4000
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - dockpilot-control
+      - dockpilot-proxy
+    labels:
+      - "traefik.enable=${DOCKPILOT_PANEL_TRAEFIK_ENABLE:-false}"
+      - "traefik.docker.network=dockpilot-proxy"
+      - "traefik.http.services.dockpilot-web.loadbalancer.server.port=3000"
+      - "traefik.http.routers.dockpilot-web.rule=Host(`${DOCKPILOT_PANEL_DOMAIN:-panel.dockpilot.local}`)"
+      - "traefik.http.routers.dockpilot-web.entrypoints=websecure"
+      - "traefik.http.routers.dockpilot-web.tls=true"
+      - "traefik.http.routers.dockpilot-web.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.dockpilot-web.priority=10"
+
+networks:
+  dockpilot-control:
+    name: dockpilot-control
+    internal: true
+  dockpilot-proxy:
+    external: true
